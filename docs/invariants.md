@@ -82,7 +82,7 @@ Verification:
 
 ### INV-05: Path translation soundness
 
-`toGuestPath(inputPath)` always returns a normalized absolute POSIX path with zero `..` segments. Host paths match mount roots on path-segment boundaries with longest-prefix precedence. Relative paths resolve under `/workspace`. Unmounted absolute host paths stay literal POSIX paths so the guest reports `ENOENT`.
+`toGuestPath(inputPath)` always returns a normalized absolute POSIX path with zero `..` segments. Host paths match mount roots on path-segment boundaries, and the single deepest matching mount wins. Relative paths resolve under `/workspace`. Unmounted absolute paths pass through as normalized POSIX paths. The guest VM resolves each unchanged absolute path inside its own rootfs and determines whether it exists (for example, `/etc/os-release` exists in the guest, while `/Users/ben/.ssh/id_ed25519` does not).
 
 Formal predicate:
 
@@ -95,8 +95,11 @@ for all hostPath h, mount m:
   h matches m iff rel = path.relative(m.hostPath, path.resolve(h))
                   and rel != ".." and not rel.startsWith("../") and not path.isAbsolute(rel)
 
-if m2.hostPath is a strict subdirectory of m1.hostPath and h matches both:
-  toGuestPath(h) starts with m2.guestPath
+matching(h) = { m in mounts : h matches m }
+if matching(h) is non-empty:
+  m* = argmax_{m in matching(h)} segmentCount(m.hostPath)
+  rel = posixRelative(m*.hostPath, path.resolve(h))
+  toGuestPath(h) == posixJoin(m*.guestPath, rel)
 
 for all guestPath g under /workspace or /mnt/* (not colliding with a host mount root):
   toGuestPath(toGuestPath(g)) == toGuestPath(g)
@@ -104,23 +107,31 @@ for all guestPath g under /workspace or /mnt/* (not colliding with a host mount 
 
 Verification:
 
-- Property-based tests (`fast-check`) over generated nested mounts, sibling prefix collisions (`/a/app` vs `/a/app-secrets`), `..` traversals, and idempotence checks.
+- Property-based tests (`fast-check`) over generated nested mounts (such as `/a`, `/a/b`, and `/a/b/c`), sibling prefix collisions (`/a/app` vs `/a/app-secrets`), `..` traversals, unmounted guest paths, and idempotence checks.
 
 ### INV-06: Injection-free file transport
 
-File operations (`readFile`, `writeFile`, `access`, `mkdir`, `detectImageMimeType`) never interpolate file paths or file content into a shell command string. Paths pass as discrete positional argv parameters. `writeFile` streams file content over `stdin` so payloads avoid `ARG_MAX` limits, quote issues, and binary corruption.
+File operations (`readFile`, `writeFile`, `access`, `mkdir`, `detectImageMimeType`) never interpolate file paths or file content into a shell command string. Paths pass as discrete positional argv parameters. `writeFile` streams UTF-8 content over `stdin` so payloads avoid `ARG_MAX` limits and quote issues. The underlying stdin and stdout byte transport also preserves arbitrary binary bytes (for example, image reads via `readFile`).
 
 Formal predicate:
 
 ```text
-for all path p in ValidPosixPaths, content c in ByteStrings:
-  writeFile(p, c) followed by readFile(p) returns bytes equal to c
-  and no substring of p or c executes as shell syntax in the guest
+# Tool-level text round trip (WriteOperations.writeFile / EditOperations.writeFile accept string):
+for all readable, writable regular file path p in ValidPosixPaths, text s in Utf8Strings:
+  with no intervening modification to p:
+    writeFile(p, s) followed by readFile(p) returns bytes equal to Buffer.from(s, "utf-8")
+    and no substring of p or s executes as shell syntax in the guest
+
+# Transport-level binary round trip:
+for all readable, writable regular file path p in ValidPosixPaths, payload b in ByteBuffers:
+  with no intervening modification to p:
+    writeBytes(p, b) followed by readFile(p) returns bytes equal to b
+    and no substring of p or b executes as shell syntax in the guest
 ```
 
 Verification:
 
-- Property-based round-trip tests with adversarial filenames (`-rf`, `$(touch /tmp/pwn)`, quotes, spaces, backticks) and payloads over 1 MiB.
+- Property-based text and binary round-trip tests on regular files with adversarial filenames (`-rf`, `$(touch /tmp/pwn)`, quotes, spaces, backticks) and payloads over 1 MiB.
 
 ### INV-07: Complete guest process-group cancellation
 
@@ -140,15 +151,26 @@ Verification:
 
 ### INV-08: Lifecycle state machine and single-flight start
 
-`SandboxManager` follows one finite state machine: `IDLE -> STARTING -> RUNNING -> STOPPING -> IDLE`. Each Pi session allocates a unique container name (`pi-sandbox-<id>`). Concurrent `ensureRunning()` calls coalesce onto one startup promise so one session never creates two VMs. `shutdown()` is idempotent and deletes the container.
+`SandboxManager` follows one finite state machine with these allowed transitions: `IDLE -> STARTING`, `STARTING -> RUNNING`, `STARTING -> IDLE` (on startup failure, after cleanup of any partial container), `RUNNING -> STOPPING`, and `STOPPING -> IDLE`. Each Pi session allocates a unique container name (`pi-sandbox-<id>`). Concurrent `ensureRunning()` calls coalesce onto one startup promise so one session never creates two VMs. `shutdown()` is idempotent and deletes the container.
 
 Formal predicate:
 
 ```text
+allowedTransitions = {
+  (IDLE, STARTING),
+  (STARTING, RUNNING),
+  (STARTING, IDLE),
+  (RUNNING, STOPPING),
+  (STOPPING, IDLE)
+}
+
 at all times: activeContainerCount(manager) <= 1
 
 for N concurrent ensureRunning() calls from IDLE:
   containerRunCallCount <= 1
+
+after a failed start or recreate:
+  state == IDLE and containerExists(failedContainerId) == false
 
 after shutdown() resolves:
   state == IDLE
@@ -166,7 +188,9 @@ Verification:
 Symlink resolution obeys two strict rules across the host-guest boundary:
 
 1. Mount roots (`cwd` and every extra mount source) resolve once through host `realpath` at validation time. The extension rejects broken symlinks and symlinks to non-directories and displays canonical host paths in `/sandbox status`.
-2. `toGuestPath()` and all `read`, `write`, `edit`, `bash`, and `user_bash` handlers perform purely lexical path translation. They never call host `fs.realpath`, `fs.stat`, or `fs.lstat` on tool arguments. All symlink resolution inside `/workspace` or `/mnt/*` happens inside the Linux VM.
+2. Every `read`, `write`, `edit`, `bash`, and `user_bash` tool invocation performs purely lexical path translation across the full execution call stack. Neither extension code nor Pi helper code calls host `fs.realpath`, `fs.stat`, `fs.lstat`, or `fs.access` on tool path arguments. All symlink resolution inside `/workspace` or `/mnt/*` happens inside the Linux VM.
+
+Pi 1.12.0 `createWriteToolDefinition` and `createEditToolDefinition` call host `realpath()` in `dist/core/tools/file-mutation-queue.js` before any custom operation runs. To uphold `INV-09`, the extension implements custom `write` and `edit` tool definitions with a purely lexical guest-path mutation queue. Each definition omits custom renderers so Pi applies its built-in renderers. When the extension calls `createReadToolDefinition` and `createBashToolDefinition` with custom `operations` and guest `cwd` (`/workspace`), neither factory makes host filesystem lookups on tool path arguments.
 
 Formal predicate:
 
@@ -174,13 +198,15 @@ Formal predicate:
 for all mount m:
   m.hostPath == hostRealpath(m.rawHostPath) and isDirectory(m.hostPath)
 
-for all tool calls op in {read, write, edit, bash, user_bash}:
-  hostFsCallsInOperationsModule(op) == 0
+for all tool invocations op in {read, write, edit, bash, user_bash}:
+  hostFsPathLookupsAcrossFullToolCall(op) == 0
+  # Only the Pi bash OutputAccumulator temp file under os.tmpdir() is exempt on >50KB truncation.
 ```
 
 Verification:
 
-- Lint rule that forbids `node:fs` and `node:fs/promises` imports inside `operations.ts` and `toGuestPath()`.
+- Lint rule that forbids `node:fs` and `node:fs/promises` imports inside `operations.ts` and `toGuestPath()`, and forbids `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` imports in `src/`.
+- Full-stack instrumentation tests that spy on `node:fs` and `node:fs/promises` (`realpath`, `stat`, `lstat`, `access`, `open`, `readFile`, `writeFile`) across complete `execute()` calls for `read`, `write`, `edit`, `bash`, and `user_bash` (including absolute host paths and symlinks) and assert zero host path lookups.
 - Unit tests for host symlink mounts (directory target, file target, broken link).
 - Live Apple Container test that creates a symlink inside `/workspace` to host `~/.ssh` or `/etc/hosts` and verifies host data stays unreachable.
 
@@ -196,11 +222,11 @@ Verification:
 
 ### CON-03: Mount specification and validation atomicity
 
-Extra mount specs use `<host-path>[:ro|:rw]`, expand leading `~`, resolve relative paths against `localCwd`, and default mode to `ro`. Validation rejects missing paths, non-directories, invalid modes, and duplicate canonical host paths before any state change or container stop. A failed `/sandbox mount` leaves the active sandbox untouched.
+Extra mount specs use `<host-path>[:ro|:rw]`, expand leading `~`, resolve relative paths against `localCwd`, and default mode to `ro`. Validation rejects missing paths, non-directories, invalid modes, and duplicate canonical host paths before any state change or container stop. A validation failure in `/sandbox mount` or `/sandbox unmount` leaves the committed mount list and active sandbox untouched.
 
 ### CON-04: Mount recreation consistency
 
-`/sandbox mount`, `/sandbox unmount`, and `/sandbox reset` delete the old container and start a new container with the updated mount list. Each command updates the footer status and notifies the user that container-local state outside mounted directories resets. If the new container fails to start, manager state returns to `IDLE` so later tool calls fail closed under `INV-01`.
+`/sandbox mount`, `/sandbox unmount`, and `/sandbox reset` delete the old container and start a replacement container with the proposed mount list. A mount list change commits when the replacement container reaches `RUNNING`. Each successful command updates the footer status and notifies the user that container-local state outside mounted directories resets. If replacement startup fails, the manager reverts to the previous committed mount list, transitions `STARTING -> IDLE` under `INV-08`, and returns an error. The next `ensureRunning()` uses the previous committed mount list, and any tool call while `IDLE` fails closed if startup fails under `INV-01`.
 
 ### CON-05: System prompt accuracy
 
@@ -215,7 +241,8 @@ For any user-supplied `--sandbox-image`, the extension never assumes a `dev` use
 | Layer | Tool | Targets | Runs in |
 | --- | --- | --- | --- |
 | Compile-time types | TypeScript `strict` + branded types (`CanonicalHostDir`, `GuestPath`, `ValidatedMount`) | `INV-02`, `INV-05`, `INV-09` | CI and local |
-| Static import rules | Linter restricted-import rules (`node:fs` banned in `operations.ts`, `createLocalBashOperations` banned in `src/`) | `INV-01`, `INV-09` | CI and local |
+| Static import rules | Linter restricted-import rules (`node:fs` banned in `operations.ts`, `createLocalBashOperations`, `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` banned in `src/`) | `INV-01`, `INV-09` | CI and local |
+| Full-stack `fs` spy tests | End-to-end tool `execute()` tests with `node:fs` and `node:fs/promises` spies across `read`, `write`, `edit`, `bash`, and `user_bash` | `INV-01`, `INV-09` | CI and local |
 | Property-based and model-based tests | `fast-check` (pure properties + `fc.asyncModelRun`) | `INV-02`, `INV-05`, `INV-06`, `INV-08`, `CON-03`, `CON-04` | CI and local |
 | Live VM integration tests | Real Apple `container` CLI against `ubuntu:26.04` and minimal custom images | `INV-01`, `INV-03`, `INV-04`, `INV-07`, `INV-09`, `CON-01`, `CON-02`, `CON-06` | Local macOS Apple silicon |
 | Selective mutation audit (post-Milestone 1) | `StrykerJS` scoped to `mounts.ts` and `container.ts` | Boundary logic regression audit | Local / periodic |

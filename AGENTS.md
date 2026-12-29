@@ -29,6 +29,6 @@ See [docs/invariants.md](docs/invariants.md) for the full numbered invariant (`I
 - Never fall back to local host tool execution when the sandbox fails (`INV-01`), because silent fallback breaks the security boundary.
 - Never forward host environment variables, `SSH_AUTH_SOCK`, or `PI_SESSION_*` paths into the sandbox (`INV-03`), because provider and SSH credentials must stay on the host.
 - Always use `container run` with `--init`, never `container machine` (`INV-04`), because `container machine` mounts `$HOME` read-write and grants all Linux capabilities.
-- Never call host `fs.realpath` or `fs.stat` on tool path arguments (`INV-09`), because host symlink resolution can follow links outside mounted directories.
+- Never call host `fs.realpath` or `fs.stat` on tool path arguments (`INV-09`), and never use Pi `createWriteTool*`, `createEditTool*`, or `withFileMutationQueue*`, because Pi 1.12.0 `file-mutation-queue.js` calls host `realpath()` before custom operations run.
 - Pin every GitHub Action to a full commit SHA with `persist-credentials: false` and workflow-level `permissions: {}`, because `zizmor` enforces least-privilege workflows.
 - Work in `.agents/worktrees/<task>/` on a feature branch, because the `main` ruleset blocks direct pushes.
