@@ -1,0 +1,59 @@
+# Contributing
+
+## Prerequisites
+
+1. Use an Apple silicon Mac on macOS 26 or later.
+2. Install [Apple Container](https://github.com/apple/container) and start the service with `container system start`.
+3. Install [Pi](https://github.com/earendil-works/pi), Node.js 22 or later, and [just](https://github.com/casey/just).
+4. Install `shellcheck` and [uv](https://docs.astral.sh/uv/) to run workflow and script checks locally.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `DESIGN.md` | Approved architecture, interfaces, threat model, and milestones. |
+| `SECURITY.md` | Vulnerability report process and security boundary scope. |
+| `.github/` | CI, CodeQL, dependency review, Dependabot, and PR template. |
+| `scripts/setup-github.sh` | Idempotent GitHub repository settings and ruleset script. |
+| `src/` | Pi TypeScript extension modules (added in Milestone 1). |
+| `Dockerfile` and `justfile` | Default Ubuntu 26.04 LTS sandbox image and local tasks (added in Milestone 2). |
+
+## Develop safely
+
+During development, load the extension explicitly with `-e` so regular Pi sessions stay unaffected:
+
+```bash
+pi -e ~/src/pi-apple-container
+```
+
+Work in a feature branch and Git worktree under `.agents/worktrees/<task>/`. Direct pushes to `main` fail under the branch ruleset.
+
+## Local checks
+
+Run all checks that apply before you open a pull request. CI runs the same checks.
+
+```bash
+shellcheck scripts/*.sh
+uvx zizmor .github/workflows
+uvx --from actionlint-py actionlint
+```
+
+Once TypeScript code lands in `src/`, run the `just` lint, typecheck, and test recipes too.
+
+## Tests and verification
+
+Write a failing test first for any change to behaviour that callers rely on. Prefer real-path tests against Apple Container over mocks of the `container` CLI.
+
+Verify changes in a live Pi session with `pi -e <worktree-path>`:
+
+1. Confirm `read`, `write`, `edit`, `bash`, and `!` run inside the Linux VM.
+2. Confirm host paths outside `/workspace` and explicit extra mounts stay unreachable.
+3. Confirm tool calls fail closed when the container or `container-apiserver` stops.
+
+## Pull requests
+
+1. Create a feature branch from `main`.
+2. Commit your changes and push the branch to `origin`.
+3. Open a pull request to `main`.
+4. Confirm `CI OK`, `Dependency review`, and CodeQL checks pass.
+5. Resolve all review threads and squash merge.
