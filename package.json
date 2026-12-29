@@ -1,0 +1,29 @@
+{
+  "name": "pi-apple-container",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Run Pi file and shell tools in an ephemeral Apple Container VM.",
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "check": "npm run lint && npm run typecheck && npm test",
+    "lint": "node scripts/check-imports.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@earendil-works/pi-tui": "1.12.0",
+    "@types/node": "22.19.19",
+    "typebox": "1.3.27",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

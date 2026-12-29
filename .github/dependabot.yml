@@ -1,6 +1,15 @@
 version: 2
 updates:
-  # Add npm and docker ecosystems once package.json and Dockerfile land.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
+    groups:
+      npm:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

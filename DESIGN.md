@@ -185,9 +185,9 @@ Other Pi extensions or MCP servers run inside the host Pi process and bypass the
 
 Milestones follow ROI order so each step delivers a demoable sandbox increment.
 
-- Milestone 1: Minimal fail-closed sandbox. Build `container.ts`, `mounts.ts`, `operations.ts`, and `index.ts` against `ubuntu:26.04` with `read`, `write`, `edit`, `bash`, `user_bash`, and footer status. Verify that host files outside `/workspace` stay unreachable and that tool calls fail closed when `container-apiserver` stops.
-- Milestone 2: Default dev image and `justfile`. Add `Dockerfile` (`ubuntu:26.04` with `dev` user, passwordless `sudo`, Go, Rust, `uv`, and core CLI tools) and `just build-image`. Verify `go test`, `cargo test`, `uv`, and `sudo apt-get` inside a Pi session.
-- Milestone 3: Extra mounts and `/sandbox` management. Add `--sandbox-mount`, `/sandbox status`, `/sandbox mount`, `/sandbox unmount`, `/sandbox reset`, directory validation, and system prompt mount lists.
+- Milestone 1: Minimal fail-closed sandbox. Build `container.ts`, `mounts.ts`, `operations.ts`, and `index.ts` against `ubuntu:26.04` with `read`, `write`, `edit`, `bash`, `user_bash`, optional startup extra mounts, and footer status. Verify that host files outside `/workspace` and explicit extra mounts stay unreachable and that tool calls fail closed when `container-apiserver` stops.
+- Milestone 2: Default dev image and image build task. Add `Dockerfile` (`ubuntu:26.04` with `dev` user, passwordless `sudo`, Go, Rust, `uv`, and core CLI tools) and extend `justfile` with `just build-image`. Verify `go test`, `cargo test`, `uv`, and `sudo apt-get` inside a Pi session.
+- Milestone 3: `/sandbox` management. Add `/sandbox status`, `/sandbox mount`, `/sandbox unmount`, and `/sandbox reset`, including mid-session directory validation and system prompt mount updates.
 - Milestone 4: Automated tests and documentation. Add integration tests for path translation, fail-closed errors, mount recreation, and abort or timeout cancellation. Write `README.md` with explicit security caveats.
 
 ## Closed issues and alternatives considered

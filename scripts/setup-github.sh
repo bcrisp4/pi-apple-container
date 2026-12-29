@@ -58,7 +58,7 @@ put_ruleset() {
 
 # No bypass actors: every change to main goes through a pull request with green checks.
 # Required approvals is 0 because a sole maintainer cannot approve their own PR.
-# Add { "context": "Analyze (javascript-typescript)" } once src/*.ts lands.
+# TypeScript is analyzed alongside Actions for the src/*.ts extension.
 put_ruleset main <<'JSON'
 {
   "name": "main",
@@ -87,7 +87,8 @@ put_ruleset main <<'JSON'
         "required_status_checks": [
           { "context": "CI OK" },
           { "context": "Dependency review" },
-          { "context": "Analyze (actions)" }
+          { "context": "Analyze (actions)" },
+          { "context": "Analyze (javascript-typescript)" }
         ]
       }
     },
