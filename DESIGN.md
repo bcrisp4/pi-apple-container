@@ -134,6 +134,8 @@ The extension overrides the built-in `read`, `write`, `edit`, and `bash` tools t
 
 ## Security
 
+See [docs/invariants.md](docs/invariants.md) for the formal invariants (`INV-01`..`INV-09`), module contracts (`CON-01`..`CON-06`), and verification stack that enforce these mitigations.
+
 ### Threat 1: Agent reads host secrets or files outside the project
 
 An agent command or prompt injection tries to read `~/.ssh`, `~/.aws`, `~/.pi/agent/auth.json`, or other repositories.
