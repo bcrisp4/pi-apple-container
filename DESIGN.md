@@ -120,12 +120,12 @@ flowchart LR
     HostFS["Host Project Dir + Extra Mounts"] <-->|"virtiofs"| VM
 ```
 
-The extension overrides the built-in `read`, `write`, `edit`, and `bash` tools through Pi tool-definition factories (`createReadToolDefinition`, `createWriteToolDefinition`, `createEditToolDefinition`, `createBashToolDefinition`). Each overridden tool receives a custom `operations` object that delegates work to `container exec` against one session container (`sleep infinity`). The extension also intercepts `user_bash` (`!` and `!!`) through the same `BashOperations` object. In `before_agent_start`, the extension updates the system prompt to list `/workspace` and every extra mount.
+The extension overrides the built-in `read` and `bash` tools through `createReadToolDefinition` and `createBashToolDefinition` with custom `operations` and guest `cwd` (`/workspace`). For `write` and `edit`, the extension implements custom tool definitions with a purely lexical guest-path mutation queue. The `write` tool omits custom renderers so Pi applies its built-in renderer. The `edit` tool overrides `renderCall` with a display-only header and renders the diff from the sandboxed `execute()` result. Pi 1.12.0 `createWriteToolDefinition` and `createEditToolDefinition` call host `realpath()` inside `file-mutation-queue.js`. Pi 1.12.0 `editRenderers.renderCall` also reads host files via `computeEditsDiff`. Both violate `INV-09` in [docs/invariants.md](docs/invariants.md). All four tools delegate work to `container exec` against one session container (`sleep infinity`). The extension also intercepts `user_bash` (`!` and `!!`) through the same `BashOperations` object. In `before_agent_start`, the extension updates the system prompt to list `/workspace` and every extra mount.
 
 | Concern | Choice | Rationale | Swap cost |
 |---|---|---|---|
 | Isolation engine | Apple `container` CLI | Apple Container runs one hardware VM per container via `Virtualization.framework` on Apple silicon. It runs on the host today. | Moderate. `container.ts` wraps all CLI calls behind one manager interface, so another runtime (Docker, OrbStack, Gondolin) replaces one module. |
-| Pi tool integration | `create*ToolDefinition` + custom `operations` | These factories preserve built-in schemas, truncation, diff logic, image support, and TUI renderers without duplication. | Low. This choice follows the documented Pi extension API. |
+| Pi tool integration | `createReadToolDefinition` and `createBashToolDefinition` with custom `operations`, custom `write` and `edit` definitions with a lexical guest-path mutation queue, and display-only `edit.renderCall` | This approach preserves built-in schemas, truncation, image support, and TUI presentation without the host `realpath()` in Pi 1.12.0 `file-mutation-queue.js` or the host file read in `editRenderers.renderCall` (`INV-09`). | Low. This choice follows the documented Pi extension API. |
 | File transport for `read`, `write`, `edit` | `container exec` with raw stdout and stdin pipes | Raw pipes avoid shell-escape bugs and `ARG_MAX` limits on large files. Custom images need zero extra binaries. | Low. `operations.ts` contains this logic. A persistent guest agent over a Unix socket can replace per-call `exec` later. |
 | Default sandbox image | `ubuntu:26.04` (Resolute Raccoon) + `bash`, `git`, `ripgrep`, `fd-find`, `curl`, `jq`, `file`, `sudo`, `python3`, `build-essential`, Go, Rust, `uv` | This image covers Go, Rust, Python, and Linux tooling on the latest Ubuntu LTS. | Low. `--sandbox-image` accepts any OCI image. |
 | Guest user model | Non-root `dev` user with passwordless `sudo` in default image. Custom images keep their default user. | A non-root user avoids root-user quirks in `cargo`, `git`, and dev tools and can run `sudo apt-get install`. | Low. One Dockerfile change. |
@@ -133,6 +133,8 @@ The extension overrides the built-in `read`, `write`, `edit`, and `bash` tools t
 | Task runner | `just` (`justfile`) | This tool matches the user preference for local image build and test commands. | Trivial. Plain shell commands. |
 
 ## Security
+
+See [docs/invariants.md](docs/invariants.md) for the formal invariants (`INV-01`..`INV-09`), module contracts (`CON-01`..`CON-06`), and verification stack that enforce these mitigations.
 
 ### Threat 1: Agent reads host secrets or files outside the project
 

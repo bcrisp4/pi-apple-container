@@ -12,6 +12,7 @@
 | Path | Contents |
 | --- | --- |
 | `DESIGN.md` | Approved architecture, interfaces, threat model, and milestones. |
+| `docs/invariants.md` | Numbered security invariants (`INV-*`), module contracts (`CON-*`), and verification stack. |
 | `SECURITY.md` | Vulnerability report process and security boundary scope. |
 | `.github/` | CI, CodeQL, dependency review, Dependabot, and PR template. |
 | `scripts/setup-github.sh` | Idempotent GitHub repository settings and ruleset script. |
