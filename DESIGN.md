@@ -15,6 +15,12 @@ Pi executes `read`, `write`, `edit`, `bash`, and `!` commands directly as the ho
 
 Whole-process containerization puts Pi inside a container, which complicates host terminal integration, session storage, and provider authentication. Tool-delegation examples such as Gondolin require QEMU and pass host environment variables into the guest. Apple Container runs on Apple silicon macOS and provides one lightweight Linux VM per container through `Virtualization.framework`.
 
+## Guiding principle
+
+Daily sandbox use must add minimal friction and keep a real isolation boundary. If the sandbox slows down normal work, the developer turns it off and runs unsandboxed on the host.
+
+The extension implements one default sandbox model instead of multiple user-selectable modes. When that model trades isolation for ergonomics, the documentation states every caveat in plain language.
+
 ## Goals
 
 - Isolate agent code execution and file operations from host files outside the project directory and explicit extra mounts.
