@@ -74,7 +74,16 @@ function lineEndingAt(content: string, offset: number): string {
 }
 
 function countOccurrences(content: string, oldText: string): number {
-  return content.split(oldText).length - 1;
+  let count = 0;
+  let fromIndex = 0;
+  while (fromIndex <= content.length) {
+    const index = content.indexOf(oldText, fromIndex);
+    if (index === -1) break;
+    count++;
+    // Advance one character so overlapping occurrences are not hidden.
+    fromIndex = index + 1;
+  }
+  return count;
 }
 
 export function applyExactEdits(

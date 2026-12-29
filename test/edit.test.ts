@@ -23,6 +23,7 @@ describe("edit logic", () => {
 
   it("rejects duplicate and overlapping edits", () => {
     expect(() => applyExactEdits("same same", [{ oldText: "same", newText: "x" }], "file.txt")).toThrow(/unique/);
+    expect(() => applyExactEdits("ababa", [{ oldText: "aba", newText: "X" }], "test.txt")).toThrow(/unique/);
     expect(() => applyExactEdits("abcdef", [
       { oldText: "abc", newText: "x" },
       { oldText: "bcd", newText: "y" },

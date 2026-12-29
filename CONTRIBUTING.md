@@ -16,9 +16,9 @@
 | `SECURITY.md` | Vulnerability report process and security boundary scope. |
 | `.github/` | CI, CodeQL, dependency review, Dependabot, and PR template. |
 | `scripts/setup-github.sh` | Idempotent GitHub repository settings and ruleset script. |
-| `src/` | Pi TypeScript extension modules (added in Milestone 1). |
-| `justfile` | Local lint, typecheck, and test tasks (added in Milestone 1). |
-| `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image (added in Milestone 2). |
+| `src/` | Pi TypeScript extension modules. |
+| `justfile` | Local lint, typecheck, and test tasks. |
+| `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image. |
 
 ## Develop safely
 

@@ -55,6 +55,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   let config: SandboxConfig = DEFAULT_CONFIG;
+  let configurationError: unknown = undefined;
   let currentContext: ExtensionContext | undefined;
   let manager: SandboxManager | undefined;
   let table: MountTable | undefined;
@@ -67,6 +68,15 @@ export default function (pi: ExtensionAPI) {
   }
 
   function configure(): void {
+    try {
+      configureValidated();
+    } catch (error) {
+      configurationError = error;
+      throw error;
+    }
+  }
+
+  function configureValidated(): void {
     const cpusText = flag(pi, "sandbox-cpus", String(DEFAULT_CONFIG.cpus));
     if (!/^[1-9]\d*$/.test(cpusText)) throw new Error("--sandbox-cpus must be a positive integer");
     const memory = flag(pi, "sandbox-memory", DEFAULT_CONFIG.memory);
@@ -79,6 +89,7 @@ export default function (pi: ExtensionAPI) {
       memory,
       mount: flag(pi, "sandbox-mount", ""),
     };
+    configurationError = undefined;
   }
 
   function updateStatus(state: SandboxState, sandbox = manager, mounts = table): void {
@@ -93,6 +104,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   function initialize(): Promise<GuestOperations> {
+    if (configurationError !== undefined) return Promise.reject(configurationError);
     if (operations) return Promise.resolve(operations);
     if (initializing) return initializing;
     initializing = (async () => {
@@ -100,6 +112,7 @@ export default function (pi: ExtensionAPI) {
       const homeDir = homedir();
       const specs: MountSpec[] = parseMountSpecs(config.mount, localCwd, homeDir);
       const mounts = await validateMounts(localCwd, specs, homeDir);
+      if (configurationError !== undefined) throw configurationError;
       const port = new ContainerCliPort();
       let sandbox: SandboxManager;
       sandbox = new SandboxManager({
@@ -128,6 +141,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function ensureRunning(context?: ExtensionContext): Promise<GuestOperations> {
+    if (configurationError !== undefined) throw configurationError;
     if (context) currentContext = context;
     const guestOperations = await initialize();
     if (!manager) throw new Error("Sandbox manager is not initialized");
@@ -187,6 +201,8 @@ export default function (pi: ExtensionAPI) {
     try {
       if (activeManager) await activeManager.shutdown();
     } finally {
+      configurationError = undefined;
+      config = DEFAULT_CONFIG;
       currentContext = undefined;
       if (context.hasUI) context.ui.setStatus("sandbox", undefined);
     }
