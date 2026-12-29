@@ -188,9 +188,9 @@ Verification:
 Symlink resolution obeys two strict rules across the host-guest boundary:
 
 1. Mount roots (`cwd` and every extra mount source) resolve once through host `realpath` at validation time. The extension rejects broken symlinks and symlinks to non-directories and displays canonical host paths in `/sandbox status`.
-2. Every `read`, `write`, `edit`, `bash`, and `user_bash` tool invocation performs purely lexical path translation across the full execution call stack. Neither extension code nor Pi helper code calls host `fs.realpath`, `fs.stat`, `fs.lstat`, or `fs.access` on tool path arguments. All symlink resolution inside `/workspace` or `/mnt/*` happens inside the Linux VM.
+2. Every `read`, `write`, `edit`, `bash`, and `user_bash` tool invocation and UI render (`execute`, `renderCall`, and `renderResult`) performs purely lexical path translation across the full execution and render call stack. Neither extension code nor Pi helper code calls host `fs.realpath`, `fs.stat`, `fs.lstat`, `fs.access`, or `fs.readFile` on tool path arguments. All symlink resolution and file reads inside `/workspace` or `/mnt/*` happen inside the Linux VM.
 
-Pi 1.12.0 `createWriteToolDefinition` and `createEditToolDefinition` call host `realpath()` in `dist/core/tools/file-mutation-queue.js` before any custom operation runs. To uphold `INV-09`, the extension implements custom `write` and `edit` tool definitions with a purely lexical guest-path mutation queue. Each definition omits custom renderers so Pi applies its built-in renderers. When the extension calls `createReadToolDefinition` and `createBashToolDefinition` with custom `operations` and guest `cwd` (`/workspace`), neither factory makes host filesystem lookups on tool path arguments.
+Pi 1.12.0 `createWriteToolDefinition` and `createEditToolDefinition` call host `realpath()` in `dist/core/tools/file-mutation-queue.js` before any custom operation runs. Pi 1.12.0 `editRenderers.renderCall` also calls `computeEditsDiff` (`dist/core/tools/renderers/edit.js`) with completed arguments, which runs asynchronous host `access` and `readFile` lookups before `execute()` starts. To uphold `INV-09`, the extension implements custom `write` and `edit` tool definitions with a purely lexical guest-path mutation queue. The custom `edit` definition overrides `renderCall` with a display-only header and renders the diff from the sandboxed `execute()` result. The `write`, `read`, and `bash` definitions keep Pi built-in renderers, which make zero host filesystem lookups. When the extension calls `createReadToolDefinition` and `createBashToolDefinition` with custom `operations` and guest `cwd` (`/workspace`), neither factory makes host filesystem lookups on tool path arguments.
 
 Formal predicate:
 
@@ -198,15 +198,16 @@ Formal predicate:
 for all mount m:
   m.hostPath == hostRealpath(m.rawHostPath) and isDirectory(m.hostPath)
 
-for all tool invocations op in {read, write, edit, bash, user_bash}:
-  hostFsPathLookupsAcrossFullToolCall(op) == 0
-  # Only the Pi bash OutputAccumulator temp file under os.tmpdir() is exempt on >50KB truncation.
+for all tool invocations and renders op in {read, write, edit, bash, user_bash}:
+  hostFsPathLookupsAcrossExecuteAndRender(op) == 0
+  # Only the Pi bash OutputAccumulator temp file under os.tmpdir() is exempt
+  # when output exceeds either the byte limit (50 KiB) or line limit (2,000 lines).
 ```
 
 Verification:
 
 - Lint rule that forbids `node:fs` and `node:fs/promises` imports inside `operations.ts` and `toGuestPath()`, and forbids `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` imports in `src/`.
-- Full-stack instrumentation tests that spy on `node:fs` and `node:fs/promises` (`realpath`, `stat`, `lstat`, `access`, `open`, `readFile`, `writeFile`) across complete `execute()` calls for `read`, `write`, `edit`, `bash`, and `user_bash` (including absolute host paths and symlinks) and assert zero host path lookups.
+- Full-stack instrumentation tests that spy on `node:fs` and `node:fs/promises` (`realpath`, `stat`, `lstat`, `access`, `open`, `readFile`, `writeFile`) across complete `execute()` calls and `renderCall` / `renderResult` calls with completed arguments (after async preview tasks settle) for `read`, `write`, `edit`, `bash`, and `user_bash` and assert zero host path lookups.
 - Unit tests for host symlink mounts (directory target, file target, broken link).
 - Live Apple Container test that creates a symlink inside `/workspace` to host `~/.ssh` or `/etc/hosts` and verifies host data stays unreachable.
 
@@ -242,7 +243,7 @@ For any user-supplied `--sandbox-image`, the extension never assumes a `dev` use
 | --- | --- | --- | --- |
 | Compile-time types | TypeScript `strict` + branded types (`CanonicalHostDir`, `GuestPath`, `ValidatedMount`) | `INV-02`, `INV-05`, `INV-09` | CI and local |
 | Static import rules | Linter restricted-import rules (`node:fs` banned in `operations.ts`, `createLocalBashOperations`, `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` banned in `src/`) | `INV-01`, `INV-09` | CI and local |
-| Full-stack `fs` spy tests | End-to-end tool `execute()` tests with `node:fs` and `node:fs/promises` spies across `read`, `write`, `edit`, `bash`, and `user_bash` | `INV-01`, `INV-09` | CI and local |
+| Full-stack `fs` spy tests | End-to-end tool `execute()` and `renderCall` / `renderResult` tests (with completed args and async settle) with spies on `node:fs` and `node:fs/promises` across `read`, `write`, `edit`, `bash`, and `user_bash` | `INV-01`, `INV-09` | CI and local |
 | Property-based and model-based tests | `fast-check` (pure properties + `fc.asyncModelRun`) | `INV-02`, `INV-05`, `INV-06`, `INV-08`, `CON-03`, `CON-04` | CI and local |
 | Live VM integration tests | Real Apple `container` CLI against `ubuntu:26.04` and minimal custom images | `INV-01`, `INV-03`, `INV-04`, `INV-07`, `INV-09`, `CON-01`, `CON-02`, `CON-06` | Local macOS Apple silicon |
 | Selective mutation audit (post-Milestone 1) | `StrykerJS` scoped to `mounts.ts` and `container.ts` | Boundary logic regression audit | Local / periodic |
