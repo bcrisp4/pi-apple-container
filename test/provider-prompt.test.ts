@@ -14,11 +14,9 @@ interface ChatRequest {
 }
 
 async function startProvider(agentDir: string, onTestFinished: TestContext["onTestFinished"]) {
-  const prompts: string[] = [];
+  const requests: ChatRequest[] = [];
   const provider = createServer(async (request, response) => {
-    const { messages } = await json(request) as ChatRequest;
-    prompts.push(messages.filter(({ role }) => role === "system" || role === "developer")
-      .map(({ content }) => content).join("\n"));
+    requests.push(await json(request) as ChatRequest);
     const chunk = { choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] };
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
@@ -44,7 +42,7 @@ async function startProvider(agentDir: string, onTestFinished: TestContext["onTe
   onTestFinished(() => modelRuntime.dispose());
   const model = modelRuntime.getModel("localtest", "test");
   if (!model) throw new Error("Local test model unavailable");
-  return { prompts, modelRuntime, model };
+  return { requests, modelRuntime, model };
 }
 
 it("sends only the guest cwd and current sandbox mounts to the model", async ({ onTestFinished }) => {
@@ -63,7 +61,7 @@ it("sends only the guest cwd and current sandbox mounts to the model", async ({ 
   });
   onTestFinished(() => { vi.restoreAllMocks(); });
 
-  const { prompts, modelRuntime, model } = await startProvider(agentDir, onTestFinished);
+  const { requests, modelRuntime, model } = await startProvider(agentDir, onTestFinished);
   const resourceLoader = new DefaultResourceLoader({
     cwd, agentDir, extensionFactories: [extension],
     noExtensions: true, noSkills: true, noContextFiles: true,
@@ -80,15 +78,21 @@ it("sends only the guest cwd and current sandbox mounts to the model", async ({ 
   await session.prompt("/sandbox unmount /mnt/reference");
   await session.prompt("What changed?");
 
-  expect(prompts).toHaveLength(2);
+  expect(requests).toHaveLength(2);
+  const bodies = requests.map((request) => JSON.stringify(request));
+  for (const body of bodies) expect(body).not.toContain(cwd);
+  expect(bodies[1]).not.toContain("/mnt/reference");
+  expect(bodies[1]).not.toContain(reference);
+
+  const prompts = requests.map(({ messages }) => messages
+    .filter(({ role }) => role === "system" || role === "developer")
+    .map(({ content }) => content).join("\n"));
+
   for (const prompt of prompts) {
-    expect(prompt).not.toContain(cwd);
     const directories = Array.from(prompt.matchAll(/<cwd>(.*?)<\/cwd>/gs), (match) => match[1]!.trim());
     expect(directories).toEqual(["/workspace"]);
     expect(prompt).toContain("macOS");
     expect(prompt).toContain("Linux VM");
   }
   expect(prompts[0]).toContain(`/mnt/reference (ro) -> ${reference}`);
-  expect(prompts[1]).not.toContain("/mnt/reference");
-  expect(prompts[1]).not.toContain(reference);
 });
