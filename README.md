@@ -1,0 +1,64 @@
+# pi-apple-container
+
+Run Pi's `read`, `write`, `edit`, `bash`, `!` and `!!` in a disposable Linux VM on Apple silicon. Pi, its session history and provider authentication stay on macOS. Each session gets its own [Apple Container](https://github.com/apple/container) VM.
+
+## Quick start
+
+You'll need an Apple silicon Mac running macOS 26 or later, [Apple Container](https://github.com/apple/container) and [Pi](https://github.com/earendil-works/pi).
+
+1. Start Apple Container and install the extension once.
+
+   ```sh
+   container system start
+   pi install git:github.com/bcrisp4/pi-apple-container
+   ```
+
+2. Run `pi` from your project directory as usual. Apple Container downloads the Ubuntu image from GHCR on first use. The first launch can take a few minutes.
+
+3. Look for `Sandbox:` in the footer. In Pi, `/sandbox status` shows the running VM and shared directories. Try `!uname -s; pwd; whoami`. The default image returns `Linux`, `/workspace` and `dev`.
+
+The extension loads in future Pi sessions. To remove it, run `pi remove git:github.com/bcrisp4/pi-apple-container`.
+
+## Files and mounts
+
+The current directory appears at `/workspace` read-write. Changes show up immediately on both sides. File tools accept relative paths, guest paths and absolute host paths under a mount. The most specific mount wins. Other absolute paths resolve inside Linux. Use guest paths in shell commands.
+
+```sh
+pi \
+  --sandbox-mount "$HOME/vendor/lib,$HOME/tmp/scratch:rw" \
+  --sandbox-cpus 4 --sandbox-memory 4g
+```
+
+Extra mounts work with existing directories. They default to read-only and appear under `/mnt` by basename, here `/mnt/lib` and `/mnt/scratch`. Duplicate names gain suffixes such as `-2`. Mount roots resolve symlinks on the host. Check the resulting paths with `/sandbox status`.
+
+| Flag | Default |
+| --- | --- |
+| `--sandbox-image` | `ghcr.io/bcrisp4/pi-apple-container:latest` |
+| `--sandbox-mount` | No extras. Supply comma-separated `path[:ro\|:rw]` entries. |
+| `--sandbox-cpus` | 4 |
+| `--sandbox-memory` | 4g |
+
+| Pi command | Effect |
+| --- | --- |
+| `/sandbox status` | Show container state, image, limits and mounts. |
+| `/sandbox mount ~/vendor/lib` | Add a directory. Append `:rw` for write access. |
+| `/sandbox unmount /mnt/lib` | Remove an extra mount by guest or host path. |
+| `/sandbox reset` | Recreate the VM with the same mounts. |
+
+Mount changes and resets are available between turns. Mount, unmount and reset replace the VM. Installed packages, caches and other unmounted files disappear, just as they do on normal exit. **Reset cannot undo changes to mounted files.**
+
+## Security limits
+
+- **The agent can change or delete files in writable mounts.** Sharing a whole home directory would expose keys, credentials and unrelated projects. The extension rejects the home directory itself as a mount. Starting Pi in a project subdirectory limits what the agent can reach.
+- A change to a Git hook, build script or `.envrc` can run code later on macOS. Reviewing the diff, untracked files, hooks and ignored configuration helps catch these changes before you run them.
+- The VM has unrestricted outbound network access. Even read-only mounts can expose secrets. The extension leaves host environment variables, provider credentials and the SSH agent on macOS, so authenticated Git operations usually run there.
+- The default Ubuntu 26.04 image includes Go, Rust, Python, uv, Git, ripgrep and fd. The guest user has passwordless sudo. A custom image also has access to your mounts.
+- Pi itself, other extensions, MCP servers and additional tools such as `grep`, `find` and `ls` can access the host.
+
+## Troubleshooting
+
+If Pi doesn't recognise `/sandbox status`, the extension may not have loaded and tools may run on macOS. `pi list` shows installed packages. Once loaded, the extension reports sandbox failures without falling back to the host.
+
+If the VM fails to start, `container system status` checks the service. Running `container image pull ghcr.io/bcrisp4/pi-apple-container:latest` separately shows download errors and refreshes a cached image. After a forced Pi exit, `container list --all` shows any leftover VMs. You can remove a specific VM with `container rm -f <name>`.
+
+See the [threat model](DESIGN.md#security), [security policy](SECURITY.md) and [contributor checks](CONTRIBUTING.md#tests-and-verification).

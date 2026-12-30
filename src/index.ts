@@ -9,7 +9,7 @@ import type {
   ReadOperations,
   WriteOperations,
 } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_LOCAL_IMAGE, SandboxManager, type SandboxState } from "./container.ts";
+import { SandboxManager, type SandboxState } from "./container.ts";
 import { ContainerCliPort, validateMountTable } from "./io.ts";
 import { parseMountSpec, parseMountSpecs, resolveHostPath, type MountSpec, type MountTable } from "./mounts.ts";
 import { createGuestOperations, type GuestOperations } from "./operations.ts";
@@ -28,7 +28,7 @@ interface SandboxConfig {
 }
 
 const DEFAULT_CONFIG: SandboxConfig = {
-  image: DEFAULT_LOCAL_IMAGE,
+  image: "ghcr.io/bcrisp4/pi-apple-container:latest",
   cpus: 4,
   memory: "4g",
   mount: undefined,
@@ -256,15 +256,25 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event, context) => {
     await ensureRunning(context);
     if (!table) throw new Error("Sandbox mounts are not initialized");
-    const localLine = `Current working directory: ${process.cwd()}`;
-    const guestLines = [
-      "Current working directory: /workspace",
+    const options = event.systemPromptOptions;
+    const cwd = table.workspace.guestPath;
+    const sandbox = [
+      "Pi runs on macOS. Your read, write, edit and bash tools run in an ephemeral Linux VM. User commands prefixed with ! or !! run in the same VM.",
+      `The host project is mounted read-write at ${cwd}. Use Linux commands and guest paths.`,
+      "Changes to mounted files persist on the host. Other filesystem changes disappear when the VM is recreated or the session ends.",
       ...table.extras.map((mount) => `Extra mount: ${mount.guestPath} (${mount.mode}) -> ${mount.hostPath}`),
-    ];
-    const systemPrompt = event.systemPrompt.includes(localLine)
-      ? event.systemPrompt.replace(localLine, guestLines.join("\n"))
-      : `${event.systemPrompt}\n\n${guestLines.join("\n")}`;
-    return { systemPrompt };
+    ].join("\n");
+    options.cwd = cwd;
+    options.sections.sandbox = sandbox;
+
+    // An earlier extension's complete prompt override bypasses Pi's structured sections.
+    if (options.forceSystemPrompt !== undefined) {
+      const guestCwd = `<cwd>\n${cwd}\n</cwd>`;
+      const prompt = options.forceSystemPrompt
+        .replace(/^<cwd>[^<]*<\/cwd>$|^Current working directory: .*$/gm, "")
+        .trimEnd();
+      return { systemPrompt: `${prompt}\n\n${guestCwd}\n\n<sandbox>\n${sandbox}\n</sandbox>` };
+    }
   });
 
   function notify(context: ExtensionContext, message: string, type: "info" | "warning" | "error" = "info"): void {

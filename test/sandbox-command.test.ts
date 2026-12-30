@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { buildSystemPrompt, normalizeBuildSystemPromptOptions } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js";
+import { checkHostLookups } from "./renderer-check.ts";
+import { createHarness, fixtureCalls, runCommand } from "./harness.ts";
 import type { ContainerResult } from "../src/container.ts";
 
 const io = vi.hoisted(() => ({ run: vi.fn() }));
@@ -16,12 +18,6 @@ vi.mock("../src/io.ts", async (importOriginal) => {
     },
   };
 });
-
-import extension from "../src/index.ts";
-
-type Handler = (event: any, context: ExtensionContext) => any;
-type Command = { handler: (args: string, context: ExtensionCommandContext) => Promise<void> };
-type Tool = { name: string; execute: (...args: unknown[]) => Promise<any> };
 
 const mountRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-sandbox-m3-")));
 const workspaceDir = path.join(mountRoot, "demo");
@@ -37,43 +33,14 @@ function ok(): ContainerResult {
   return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
 }
 
-function createHarness(flags: Record<string, string> = {}) {
-  const handlers = new Map<string, Handler>();
-  const tools = new Map<string, Tool>();
-  const commands = new Map<string, Command>();
-  const notifications: Array<{ message: string; type: string | undefined }> = [];
-  const statuses: Array<string | undefined> = [];
-  let idle = true;
-  const pi = {
-    registerFlag: () => undefined,
-    getFlag: (name: string) => flags[name],
-    registerTool: (tool: Tool) => {
-      tools.set(tool.name, tool);
-    },
-    registerCommand: (name: string, command: Command) => {
-      commands.set(name, command);
-    },
-    on: (event: string, handler: Handler) => {
-      handlers.set(event, handler);
-      return () => undefined;
-    },
-  } as unknown as ExtensionAPI;
-  extension(pi);
-  const context = {
-    cwd: workspaceDir,
-    hasUI: true,
-    isIdle: () => idle,
-    ui: {
-      notify: (message: string, type?: string) => notifications.push({ message, type }),
-      setStatus: (_key: string, text: string | undefined) => statuses.push(text),
-      theme: { fg: (_color: string, text: string) => text },
-    },
-  } as unknown as ExtensionCommandContext;
-  return { handlers, tools, commands, notifications, statuses, context, setIdle: (value: boolean) => { idle = value; } };
-}
-
-async function runCommand(harness: ReturnType<typeof createHarness>, args: string): Promise<void> {
-  await harness.commands.get("sandbox")?.handler(args, harness.context);
+async function renderPrompt(harness: ReturnType<typeof createHarness>, forceSystemPrompt?: string) {
+  const options = normalizeBuildSystemPromptOptions({ cwd: workspaceDir, appendSystemPrompt: "Project instructions" });
+  if (forceSystemPrompt !== undefined) options.forceSystemPrompt = forceSystemPrompt;
+  const result = await harness.handlers.get("before_agent_start")!({
+    systemPrompt: buildSystemPrompt(options),
+    systemPromptOptions: options,
+  }, harness.context);
+  return result?.systemPrompt ?? buildSystemPrompt(options);
 }
 
 function cliCalls(): string[][] {
@@ -95,6 +62,38 @@ afterAll(() => {
   fs.rmSync(mountRoot, { recursive: true, force: true });
 });
 
+it("executes and renders completed tool calls without host file lookups", async () => {
+  io.run.mockImplementation(async (argv: readonly string[]) => {
+    if (argv[0] === "exec" && argv.includes("cat")) {
+      return { ...ok(), stdout: Buffer.from("original") };
+    }
+    return ok();
+  });
+  const pi = createHarness();
+  await pi.handlers.get("session_start")!({}, pi.context);
+  await checkHostLookups(pi);
+});
+
+describe("sandbox system prompt", () => {
+  it.each([
+    ["structured", undefined],
+    ["overridden", buildSystemPrompt({ cwd: workspaceDir, customPrompt: "Project instructions" })],
+    ["plain text", `Project instructions\nCurrent working directory: ${workspaceDir}`],
+    ["without a cwd", "Project instructions"],
+  ] as const)("gives the %s prompt only the guest cwd and explains the VM", async (_mode, override) => {
+    const harness = createHarness();
+    await harness.handlers.get("session_start")!({}, harness.context);
+    const prompt = await renderPrompt(harness, override);
+    expect(prompt).not.toContain(workspaceDir);
+    expect(prompt.match(/<cwd>[\s\S]*?<\/cwd>/g)).toEqual(["<cwd>\n/workspace\n</cwd>"]);
+    expect(prompt).toContain("Project instructions");
+    expect(prompt).toContain("macOS");
+    expect(prompt).toContain("Linux VM");
+    expect(prompt).toContain("read-write");
+    expect(prompt).toContain("persist");
+  });
+});
+
 describe("/sandbox status", () => {
   it("reports the container, inspector state, limits, and canonical hosts for all mounts", async () => {
     let state = "running";
@@ -110,7 +109,7 @@ describe("/sandbox status", () => {
     await runCommand(harness, "status");
     const report = harness.notifications.at(-1)?.message ?? "";
     expect(report).toContain("State: running");
-    expect(report).toContain("Image: pi-sandbox:latest");
+    expect(report).toContain("Image: ghcr.io/bcrisp4/pi-apple-container:latest");
     expect(report).toContain("CPUs: 4");
     expect(report).toContain("Memory: 4g");
     expect(report).toContain(`${workspaceDir} -> /workspace (rw)`);
@@ -145,11 +144,9 @@ describe("/sandbox mount and unmount", () => {
     expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
     expect(harness.notifications.at(-1)?.message).toMatch(/container-local state/i);
 
-    const prompt = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}\nOther instructions`,
-    }, harness.context);
-    expect(prompt.systemPrompt).toContain("Current working directory: /workspace");
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/vendor (rw) -> ${vendorDir}`);
+    const prompt = await renderPrompt(harness);
+    expect(prompt).toContain("<cwd>\n/workspace\n</cwd>");
+    expect(prompt).toContain(`Extra mount: /mnt/vendor (rw) -> ${vendorDir}`);
 
     await runCommand(harness, `mount ${otherDir}`);
     const write = harness.tools.get("write");
@@ -173,6 +170,19 @@ describe("/sandbox mount and unmount", () => {
     expect(cliCalls().filter((argv) => argv[0] === "rm")).toHaveLength(0);
     expect(runCalls()).toHaveLength(1);
     expect(harness.statuses.length).toBe(statusBefore);
+
+    for (const [target, error] of [
+      ["missing", /cannot be resolved/],
+      [singleFile, /not a directory/],
+      [workspaceDir, /Duplicate mount/],
+    ] as const) {
+      const link = path.join(mountRoot, `link-${path.basename(target)}`);
+      fs.symlinkSync(target, link);
+      await runCommand(harness, `mount ${link}`);
+      expect(harness.notifications.at(-1)?.message).toMatch(error);
+    }
+    expect(harness.statuses.length).toBe(statusBefore);
+    expect(cliCalls().filter((argv) => argv[0] === "rm")).toHaveLength(0);
 
     await runCommand(harness, `mount ${singleFile}`);
     expect(harness.notifications.at(-1)?.message).toMatch(/not a directory/i);
@@ -227,8 +237,8 @@ describe("/sandbox mount and unmount", () => {
     await expect(read?.execute("call", { path: "file.txt" }, undefined, undefined, harness.context)).rejects.toThrow(/sandbox/i);
 
     failRun = false;
-    const prompt = await harness.handlers.get("before_agent_start")?.({ systemPrompt: "Current working directory: /x" }, harness.context);
-    expect(prompt.systemPrompt).not.toContain("Extra mount");
+    const prompt = await renderPrompt(harness);
+    expect(prompt).not.toContain("Extra mount");
     expect(harness.statuses.at(-1)).toContain("/workspace");
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${workspaceDir},target=/workspace`);
     expect(runCalls().at(-1)?.join(" ")).not.toContain(vendorDir);
@@ -344,10 +354,8 @@ describe("/sandbox mount path stability", () => {
     expect(afterUnmount).toContain(`source=${second},target=/mnt/data-2`);
     expect(afterUnmount).not.toContain("target=/mnt/data,");
 
-    const prompt = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}`,
-    }, harness.context);
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    const prompt = await renderPrompt(harness);
+    expect(prompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
 
     await runCommand(harness, "reset");
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${second},target=/mnt/data-2`);
@@ -379,22 +387,19 @@ describe("/sandbox during an active turn", () => {
 
     expect(cliCalls().slice(before)).toEqual([]);
     expect(harness.statuses.at(-1)).toBe(beforeStatus);
-    const prompt = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}`,
-    }, harness.context);
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data (ro) -> ${first}`);
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    const prompt = await renderPrompt(harness);
+    expect(prompt).toContain(`Extra mount: /mnt/data (ro) -> ${first}`);
+    expect(prompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
 
     harness.setIdle(true);
     await runCommand(harness, "unmount /mnt/data");
     await runCommand(harness, `mount ${third}:rw`);
     expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${third},target=/mnt/data `);
-    const refreshed = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}`,
-    }, harness.context);
-    expect(refreshed.systemPrompt).toContain(`Extra mount: /mnt/data (rw) -> ${third}`);
-    expect(refreshed.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    const refreshed = await renderPrompt(harness);
+    expect(refreshed).not.toContain(first);
+    expect(refreshed).toContain(`Extra mount: /mnt/data (rw) -> ${third}`);
+    expect(refreshed).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
   });
 });
 
@@ -464,4 +469,30 @@ describe("/sandbox without an active session", () => {
     expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
     expect(harness.notifications.at(-1)?.message).toMatch(/not active/i);
   });
+});
+
+describe("unavailable container backend", () => {
+  it.each(["spawn container ENOENT", "container-apiserver unavailable", "image not found"])(
+    "keeps every registered tool sandboxed after %s",
+    async (failure) => {
+      if (failure === "spawn container ENOENT") {
+        io.run.mockRejectedValue(new Error(failure));
+      } else {
+        io.run.mockResolvedValue({ ...ok(), exitCode: 1, stderr: Buffer.from(failure) });
+      }
+      const pi = createHarness();
+      const file = path.join(workspaceDir, "marker");
+      fs.writeFileSync(file, "original");
+      await expect(pi.handlers.get("session_start")!({}, pi.context)).rejects.toThrow(failure);
+      const args = fixtureCalls(file);
+      for (const [name, input] of Object.entries(args)) {
+        const call = pi.tools.get(name)!.execute("failed", input, undefined, undefined, pi.context);
+        await expect(call).rejects.toThrow(name === "bash" ? "tool execution is unavailable" : failure);
+        expect(fs.readFileSync(file, "utf8")).toBe("original");
+      }
+      const shell = pi.handlers.get("user_bash")!({}, pi.context).operations;
+      await expect(shell.exec(args.bash.command, workspaceDir, { onData: () => {} })).rejects.toThrow(failure);
+      expect(fs.readFileSync(file, "utf8")).toBe("original");
+    },
+  );
 });

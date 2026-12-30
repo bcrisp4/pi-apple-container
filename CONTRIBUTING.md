@@ -4,9 +4,8 @@
 
 1. Use an Apple silicon Mac on macOS 26 or later.
 2. Install [Apple Container](https://github.com/apple/container) and start the service with `container system start`.
-3. Install [Pi](https://github.com/earendil-works/pi), Node.js 22 or later, and [just](https://github.com/casey/just).
+3. Install [Pi](https://github.com/earendil-works/pi), Node.js 22.19 or later, and [just](https://github.com/casey/just).
 4. Install [`hadolint`](https://github.com/hadolint/hadolint), `shellcheck`, and [uv](https://docs.astral.sh/uv/) to run workflow, script, and Dockerfile checks locally.
-5. Build the default sandbox image with `just build-image`.
 
 ## Project layout
 
@@ -23,22 +22,17 @@
 
 ## Develop safely
 
-Build the default sandbox image first. `pi-sandbox:latest` is a local image name: Apple Container resolves it to `docker.io/library/pi-sandbox:latest` and tries to pull it if it is absent.
+For normal installation, see the [quick start](README.md#quick-start). To test a checkout without changing your installed packages, load it for one session from a test project. `--no-extensions` disables automatic discovery so an installed copy won't load alongside it.
 
 ```bash
-just build-image
+pi --no-extensions -e ~/src/pi-apple-container
 ```
 
-Then load the extension explicitly with `-e` so regular Pi sessions stay unaffected:
+Apple Container pulls the published image on first use. To test Dockerfile changes, build and select the local image explicitly.
 
 ```bash
-pi -e ~/src/pi-apple-container
-```
-
-If startup fails because the default image is missing, run `just build-image`. To use the published image instead of building locally, pass the fully qualified reference:
-
-```bash
-pi -e ~/src/pi-apple-container --sandbox-image ghcr.io/bcrisp4/pi-apple-container:latest
+(cd ~/src/pi-apple-container && just build-image)
+pi --no-extensions -e ~/src/pi-apple-container --sandbox-image pi-sandbox:latest
 ```
 
 Work in a feature branch and Git worktree under `.agents/worktrees/<task>/`. Direct pushes to `main` fail under the branch ruleset.
@@ -54,13 +48,15 @@ uvx zizmor .github/workflows
 uvx --from actionlint-py actionlint
 ```
 
-Once TypeScript code lands in `src/`, run the `just` lint, typecheck, and test recipes too.
+Run `npm ci` and `just check` for lint, typechecking and unit tests.
 
 ## Tests and verification
 
+Run `just integration` locally with Apple Container running. The tests use the published default image. The suite uses temporary projects and disposable VMs, including one it removes mid-session to check failure handling. It needs no provider credentials. CI runs the portable checks only.
+
 Write a failing test first for any change to behaviour that callers rely on. Prefer real-path tests against Apple Container over mocks of the `container` CLI.
 
-Verify changes in a live Pi session with `pi -e <worktree-path>`:
+Verify changes in a live Pi session with `pi --no-extensions -e <worktree-path>`:
 
 1. Confirm `read`, `write`, `edit`, `bash`, and `!` run inside the Linux VM.
 2. Confirm host paths outside `/workspace` and explicit extra mounts stay unreachable.
