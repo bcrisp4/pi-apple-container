@@ -53,7 +53,7 @@ Mount changes and resets are available between turns. Mount, unmount and reset r
 - A change to a Git hook, build script or `.envrc` can run code later on macOS. Reviewing the diff, untracked files, hooks and ignored configuration helps catch these changes before you run them.
 - The VM has unrestricted outbound network access. Even read-only mounts can expose secrets. The extension leaves host environment variables, provider credentials and the SSH agent on macOS, so authenticated Git operations usually run there.
 - The default Ubuntu 26.04 image includes Go, Rust, Python, uv, Git, ripgrep and fd. The guest user has passwordless sudo. A custom image also has access to your mounts.
-- Pi itself, other extensions, MCP servers and additional tools such as `grep`, `find` and `ls` can access the host. This setup is designed for one developer.
+- Pi itself, other extensions, MCP servers and additional tools such as `grep`, `find` and `ls` can access the host.
 
 ## Troubleshooting
 
