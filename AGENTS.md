@@ -6,6 +6,7 @@ A Pi extension that routes `read`, `write`, `edit`, `bash`, and `user_bash` (`!`
 
 | Change | Read first | Reason |
 | --- | --- | --- |
+| Pi integration or SDK upgrades | [Provider test](test/provider-prompt.test.ts), [renderer check](test/renderer-check.ts) | Exercise the installed SDK and assert what the model or user receives. Handwritten Pi fixtures can hide API changes. |
 | Mounts or path translation | [docs/invariants.md](docs/invariants.md) (`INV-02`, `INV-05`, `INV-09`, `CON-03`), [SECURITY.md](SECURITY.md) | Path translation, directory validation, and lexical symlink rules enforce the host filesystem boundary. |
 | File tool operations (`read`, `write`, `edit`) | [docs/invariants.md](docs/invariants.md) (`INV-01`, `INV-06`, `INV-09`, `CON-01`) | File transport must avoid shell injection, host `node:fs` calls, and silent fallback. |
 | Container lifecycle or `exec` | [docs/invariants.md](docs/invariants.md) (`INV-01`, `INV-03`, `INV-04`, `INV-07`, `INV-08`, `CON-02`, `CON-04`) | Every tool call must fail closed, forward zero host credentials, and kill the full guest process group on abort or timeout. |
