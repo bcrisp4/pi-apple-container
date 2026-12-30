@@ -81,10 +81,12 @@ describe("sandbox system prompt", () => {
     ["plain text", `Project instructions\nCurrent working directory: ${workspaceDir}`],
     ["without a cwd", "Project instructions"],
   ] as const)("gives the %s prompt only the guest cwd and explains the VM", async (_mode, override) => {
-    const harness = createHarness();
+    const harness = createHarness({ "sandbox-mount": vendorDir });
     await harness.handlers.get("session_start")!({}, harness.context);
     const prompt = await renderPrompt(harness, override);
     expect(prompt).not.toContain(workspaceDir);
+    expect(prompt).not.toContain(vendorDir);
+    expect(prompt).toContain("/mnt/vendor (ro)");
     expect(prompt.match(/<cwd>[\s\S]*?<\/cwd>/g)).toEqual(["<cwd>\n/workspace\n</cwd>"]);
     expect(prompt).toContain("Project instructions");
     expect(prompt).toContain("macOS");
@@ -146,7 +148,7 @@ describe("/sandbox mount and unmount", () => {
 
     const prompt = await renderPrompt(harness);
     expect(prompt).toContain("<cwd>\n/workspace\n</cwd>");
-    expect(prompt).toContain(`Extra mount: /mnt/vendor (rw) -> ${vendorDir}`);
+    expect(prompt).toContain("Extra mount: /mnt/vendor (rw)");
 
     await runCommand(harness, `mount ${otherDir}`);
     const write = harness.tools.get("write");
@@ -355,7 +357,7 @@ describe("/sandbox mount path stability", () => {
     expect(afterUnmount).not.toContain("target=/mnt/data,");
 
     const prompt = await renderPrompt(harness);
-    expect(prompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    expect(prompt).toContain("Extra mount: /mnt/data-2 (ro)");
 
     await runCommand(harness, "reset");
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${second},target=/mnt/data-2`);
@@ -388,8 +390,8 @@ describe("/sandbox during an active turn", () => {
     expect(cliCalls().slice(before)).toEqual([]);
     expect(harness.statuses.at(-1)).toBe(beforeStatus);
     const prompt = await renderPrompt(harness);
-    expect(prompt).toContain(`Extra mount: /mnt/data (ro) -> ${first}`);
-    expect(prompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    expect(prompt).toContain("Extra mount: /mnt/data (ro)");
+    expect(prompt).toContain("Extra mount: /mnt/data-2 (ro)");
 
     harness.setIdle(true);
     await runCommand(harness, "unmount /mnt/data");
@@ -397,9 +399,9 @@ describe("/sandbox during an active turn", () => {
     expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${third},target=/mnt/data `);
     const refreshed = await renderPrompt(harness);
-    expect(refreshed).not.toContain(first);
-    expect(refreshed).toContain(`Extra mount: /mnt/data (rw) -> ${third}`);
-    expect(refreshed).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    expect(refreshed).not.toContain("/mnt/data (ro)");
+    expect(refreshed).toContain("Extra mount: /mnt/data (rw)");
+    expect(refreshed).toContain("Extra mount: /mnt/data-2 (ro)");
   });
 });
 

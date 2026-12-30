@@ -231,7 +231,7 @@ Extra mount specs use `<host-path>[:ro|:rw]`, expand leading `~`, resolve relati
 
 ### CON-05: System prompt accuracy
 
-In `before_agent_start`, the extension sets Pi's working directory section to `/workspace` and explains which tools run in the Linux VM, which files persist and how the macOS host shares the project. It also lists every active extra mount with its guest path, mode (`ro` or `rw`), and canonical host path. The prompt stays accurate after mid-session `/sandbox mount` and `/sandbox unmount` calls.
+In `before_agent_start`, the extension sets Pi's working directory section to `/workspace` and explains which tools run in the Linux VM, which files persist and how the macOS host shares the project. A separate section after the stable instructions lists each extra mount by guest path and mode (`ro` or `rw`). The extension keeps canonical host paths in `/sandbox status` and omits them from the prompt. Mount changes update the list on the next turn.
 
 ### CON-06: Custom image portability
 
@@ -243,7 +243,7 @@ For any user-supplied `--sandbox-image`, the extension never assumes a `dev` use
 | --- | --- | --- | --- |
 | Compile-time types | TypeScript `strict` + branded types (`CanonicalHostDir`, `GuestPath`, `ValidatedMount`) | `INV-02`, `INV-05`, `INV-09` | CI and local |
 | Static import rules | Linter restricted-import rules (`node:fs` banned in `operations.ts`, `createLocalBashOperations`, `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` banned in `src/`) | `INV-01`, `INV-09` | CI and local |
-| [Provider request test](../test/provider-prompt.test.ts) | A real Pi session sends two turns to a loopback model endpoint. Check the guest cwd, sandbox context and mount list before and after unmount. | `CON-05` | CI and local |
+| [Provider request test](../test/provider-prompt.test.ts) | A real Pi session sends three turns to a loopback model endpoint. Check for host paths in complete requests, identical prompts on unchanged turns and a stable prefix after unmount. | `CON-05` | CI and local |
 | Full-stack `fs` spy tests | End-to-end tool `execute()` and `renderCall` / `renderResult` tests (with completed args and async settle) with spies on `node:fs` and `node:fs/promises` across `read`, `write`, `edit`, `bash`, and `user_bash` | `INV-01`, `INV-09` | CI and local |
 | Property-based and model-based tests | `fast-check` (pure properties + `fc.asyncModelRun`) | `INV-02`, `INV-05`, `INV-06`, `INV-08`, `CON-03`, `CON-04` | CI and local |
 | Live VM integration tests | Real Apple `container` CLI against `ubuntu:26.04` and minimal custom images | `INV-01`, `INV-03`, `INV-04`, `INV-07`, `INV-09`, `CON-01`, `CON-02`, `CON-06` | Local macOS Apple silicon |

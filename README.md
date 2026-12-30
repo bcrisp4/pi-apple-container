@@ -29,7 +29,7 @@ pi \
   --sandbox-cpus 4 --sandbox-memory 4g
 ```
 
-Extra mounts work with existing directories. They default to read-only and appear under `/mnt` by basename, here `/mnt/lib` and `/mnt/scratch`. Duplicate names gain suffixes such as `-2`. Mount roots resolve symlinks on the host. Check the resulting paths with `/sandbox status`.
+Extra mounts work with existing directories. They default to read-only and appear under `/mnt` by basename, here `/mnt/lib` and `/mnt/scratch`. Duplicate names gain suffixes such as `-2`. Mount roots resolve symlinks on the host. The extension lists guest paths and access modes in the system prompt. Use `/sandbox status` to see the corresponding host paths.
 
 | Flag | Default |
 | --- | --- |

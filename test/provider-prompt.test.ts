@@ -75,14 +75,17 @@ it("sends only the guest cwd and current sandbox mounts to the model", async ({ 
 
   await session.prompt(`/sandbox mount ${reference}`);
   await session.prompt("Where can you read files?");
+  await session.prompt("Which directories are read-only?");
   await session.prompt("/sandbox unmount /mnt/reference");
   await session.prompt("What changed?");
 
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(3);
   const bodies = requests.map((request) => JSON.stringify(request));
-  for (const body of bodies) expect(body).not.toContain(cwd);
-  expect(bodies[1]).not.toContain("/mnt/reference");
-  expect(bodies[1]).not.toContain(reference);
+  for (const body of bodies) {
+    expect(body).not.toContain(cwd);
+    expect(body).not.toContain(reference);
+  }
+  expect(bodies[2]).not.toContain("/mnt/reference");
 
   const prompts = requests.map(({ messages }) => messages
     .filter(({ role }) => role === "system" || role === "developer")
@@ -94,5 +97,7 @@ it("sends only the guest cwd and current sandbox mounts to the model", async ({ 
     expect(prompt).toContain("macOS");
     expect(prompt).toContain("Linux VM");
   }
-  expect(prompts[0]).toContain(`/mnt/reference (ro) -> ${reference}`);
+  expect(prompts[0]).toContain("/mnt/reference (ro)");
+  expect(prompts[1]).toBe(prompts[0]);
+  expect(prompts[0]!.startsWith(prompts[2]!)).toBe(true);
 });

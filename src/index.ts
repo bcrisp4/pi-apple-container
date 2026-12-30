@@ -262,10 +262,11 @@ export default function (pi: ExtensionAPI) {
       "Pi runs on macOS. Your read, write, edit and bash tools run in an ephemeral Linux VM. User commands prefixed with ! or !! run in the same VM.",
       `The host project is mounted read-write at ${cwd}. Use Linux commands and guest paths.`,
       "Changes to mounted files persist on the host. Other filesystem changes disappear when the VM is recreated or the session ends.",
-      ...table.extras.map((mount) => `Extra mount: ${mount.guestPath} (${mount.mode}) -> ${mount.hostPath}`),
     ].join("\n");
+    const mounts = table.extras.map((mount) => `Extra mount: ${mount.guestPath} (${mount.mode})`).join("\n");
     options.cwd = cwd;
     options.sections.sandbox = sandbox;
+    options.sections.sandbox_mounts = mounts;
 
     // An earlier extension's complete prompt override bypasses Pi's structured sections.
     if (options.forceSystemPrompt !== undefined) {
@@ -273,7 +274,8 @@ export default function (pi: ExtensionAPI) {
       const prompt = options.forceSystemPrompt
         .replace(/^<cwd>[^<]*<\/cwd>$|^Current working directory: .*$/gm, "")
         .trimEnd();
-      return { systemPrompt: `${prompt}\n\n${guestCwd}\n\n<sandbox>\n${sandbox}\n</sandbox>` };
+      const mountSection = mounts ? `\n\n<sandbox_mounts>\n${mounts}\n</sandbox_mounts>` : "";
+      return { systemPrompt: `${prompt}\n\n${guestCwd}\n\n<sandbox>\n${sandbox}\n</sandbox>${mountSection}` };
     }
   });
 
