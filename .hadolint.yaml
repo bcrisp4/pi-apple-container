@@ -1,0 +1,9 @@
+failure-threshold: warning
+
+ignored:
+  # The image rebuilds on a schedule and upgrades base packages to pick up Ubuntu security updates.
+  - DL3005
+  # Ubuntu package versions stay unpinned so scheduled rebuilds can install security updates.
+  - DL3008
+  # Named non-root dev user is intentional and resolvable in the guest image.
+  - DL3066

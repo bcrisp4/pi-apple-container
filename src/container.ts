@@ -1,5 +1,9 @@
 import type { GuestPath, Mount } from "./mounts.ts";
 
+export const DEFAULT_LOCAL_IMAGE = "pi-sandbox:latest";
+const LOCAL_IMAGE_HINT =
+  "Default image 'pi-sandbox:latest' is local. If it is missing, run 'just build-image' or pass --sandbox-image ghcr.io/bcrisp4/pi-apple-container:latest.";
+
 export type SandboxState = "IDLE" | "STARTING" | "RUNNING" | "STOPPING";
 
 export interface ContainerResult {
@@ -165,7 +169,9 @@ export class SandboxManager {
       }
       this.transition("IDLE");
       const detail = errorMessage(error);
-      throw new Error(detail.startsWith("Sandbox ") ? detail : `Sandbox startup failed: ${detail}`, { cause: error });
+      const message = detail.startsWith("Sandbox ") ? detail : `Sandbox startup failed: ${detail}`;
+      const hint = this.options.image === DEFAULT_LOCAL_IMAGE ? ` ${LOCAL_IMAGE_HINT}` : "";
+      throw new Error(`${message}${hint}`, { cause: error });
     } finally {
       this.starting = undefined;
     }

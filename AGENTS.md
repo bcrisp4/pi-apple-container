@@ -21,6 +21,7 @@ A Pi extension that routes `read`, `write`, `edit`, `bash`, and `user_bash` (`!`
 | GitHub Actions workflows | `uvx zizmor .github/workflows && uvx --from actionlint-py actionlint` |
 | Repository settings (`scripts/setup-github.sh`) | `scripts/setup-github.sh bcrisp4/pi-apple-container` |
 | Extension code (`src/`, once added) | `just check` and a live session via `pi -e <worktree-path>` |
+| Default `Dockerfile` or image build task (`justfile`) | `hadolint Dockerfile`, `just build-image`, and a live session via `pi -e <worktree-path>` |
 
 ## Invariants
 
