@@ -8,7 +8,7 @@ import type {
   ReadOperations,
   WriteOperations,
 } from "@earendil-works/pi-coding-agent";
-import { SandboxManager, type SandboxState } from "./container.ts";
+import { DEFAULT_LOCAL_IMAGE, SandboxManager, type SandboxState } from "./container.ts";
 import { ContainerCliPort, validateMounts } from "./io.ts";
 import { parseMountSpecs, type MountSpec, type MountTable } from "./mounts.ts";
 import { createGuestOperations, type GuestOperations } from "./operations.ts";
@@ -27,7 +27,7 @@ interface SandboxConfig {
 }
 
 const DEFAULT_CONFIG: SandboxConfig = {
-  image: "pi-sandbox:latest",
+  image: DEFAULT_LOCAL_IMAGE,
   cpus: 4,
   memory: "4g",
   mount: undefined,

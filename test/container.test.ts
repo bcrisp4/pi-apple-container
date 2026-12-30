@@ -64,6 +64,18 @@ describe("SandboxManager", () => {
     await expect(manager.exec(["/bin/true"])).rejects.toThrow();
   });
 
+  it("points to the local image build task when default image startup fails", async () => {
+    const { port } = fakePort(async () => result(1));
+    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "pi-sandbox:latest", cpus: 4, memory: "4g", mounts: [workspace], port });
+    await expect(manager.ensureRunning()).rejects.toThrow(/just build-image/);
+  });
+
+  it("omits the local image build hint for custom images", async () => {
+    const { port } = fakePort(async () => result(1));
+    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
+    await expect(manager.ensureRunning()).rejects.not.toThrow(/just build-image/);
+  });
+
   it("can restart after shutdown during a failed start", async () => {
     let resolveStart: ((value: ContainerResult) => void) | undefined;
     let failFirstStart = true;
