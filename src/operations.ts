@@ -12,11 +12,6 @@ export interface GuestExecutor {
   exec(args: readonly string[], options?: ExecOptions): Promise<ContainerResult>;
 }
 
-export interface GuestMounters {
-  /** Shell probe used by bash; must not start or recreate the sandbox. */
-  execInRunning(args: readonly string[], options?: ExecOptions): Promise<ContainerResult>;
-}
-
 export interface WriteBytesOperations extends WriteOperations {
   writeBytes(absolutePath: string, content: Uint8Array): Promise<void>;
 }
@@ -31,6 +26,8 @@ export interface GuestOperations {
 export interface GuestOperationsOptions {
   readonly createId?: (() => string) | undefined;
   readonly probeShell?: ((args: readonly string[]) => Promise<ContainerResult>) | undefined;
+  /** Runs fn while pinning the sandbox generation for the whole operation. */
+  readonly inStep?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
 }
 
 export interface BashCommandPlan {
@@ -76,8 +73,8 @@ function imageMimeType(bytes: Uint8Array): string | null {
   return null;
 }
 
-function createAccess(executor: GuestExecutor, mounts: () => readonly Mount[], writable: boolean): (filePath: string) => Promise<void> {
-  return async (filePath) => {
+function createAccess(executor: GuestExecutor, mounts: () => readonly Mount[], writable: boolean, inStep: <T>(fn: () => Promise<T>) => Promise<T>): (filePath: string) => Promise<void> {
+  return (filePath) => inStep(async () => {
     const script = writable
       ? 'if [ ! -e "$1" ]; then exit 2; elif [ ! -r "$1" ] || [ ! -w "$1" ]; then exit 3; fi'
       : 'if [ ! -e "$1" ]; then exit 2; elif [ ! -r "$1" ]; then exit 3; fi';
@@ -88,50 +85,50 @@ function createAccess(executor: GuestExecutor, mounts: () => readonly Mount[], w
     if (result.exitCode === 2) throw codedError("ENOENT", `No such file: ${filePath}`);
     if (result.exitCode === 3) throw codedError("EACCES", `Permission denied: ${filePath}`);
     checkResult(result, "access");
-  };
+  });
 }
 
-function createReadOperations(executor: GuestExecutor, mounts: () => readonly Mount[]): ReadOperations {
+function createReadOperations(executor: GuestExecutor, mounts: () => readonly Mount[], inStep: <T>(fn: () => Promise<T>) => Promise<T>): ReadOperations {
   const guest = (filePath: string) => toGuestPath(filePath, mounts());
-  const readFile = async (filePath: string): Promise<Buffer> => {
+  const readFile = (filePath: string): Promise<Buffer> => inStep(async () => {
     const result = await executor.exec(["cat", guest(filePath)], { cwd: "/workspace", captureOutput: true });
     checkResult(result, "read");
     return Buffer.from(result.stdout);
-  };
+  });
   return {
     readFile,
-    access: createAccess(executor, mounts, false),
+    access: createAccess(executor, mounts, false, inStep),
     detectImageMimeType: async (filePath) => imageMimeType(await readFile(filePath)),
   };
 }
 
-function createWriteOperations(executor: GuestExecutor, mounts: () => readonly Mount[]): WriteBytesOperations {
+function createWriteOperations(executor: GuestExecutor, mounts: () => readonly Mount[], inStep: <T>(fn: () => Promise<T>) => Promise<T>): WriteBytesOperations {
   const guest = (filePath: string) => toGuestPath(filePath, mounts());
-  const writeBytes = async (filePath: string, content: Uint8Array): Promise<void> => {
+  const writeBytes = (filePath: string, content: Uint8Array): Promise<void> => inStep(async () => {
     const result = await executor.exec(["/bin/sh", "-c", 'cat > "$1"', "sh", guest(filePath)], {
       cwd: "/workspace",
       input: content,
       captureOutput: true,
     });
     checkResult(result, "write");
-  };
+  });
   return {
     writeBytes,
     writeFile: (filePath, content) => writeBytes(filePath, Buffer.from(content, "utf8")),
-    mkdir: async (dirPath) => {
+    mkdir: (dirPath) => inStep(async () => {
       const result = await executor.exec(["mkdir", "-p", guest(dirPath)], { cwd: "/workspace", captureOutput: true });
       checkResult(result, "mkdir");
-    },
+    }),
   };
 }
 
-function createEditOperations(executor: GuestExecutor, mounts: () => readonly Mount[]): EditOperations {
-  const read = createReadOperations(executor, mounts);
-  const write = createWriteOperations(executor, mounts);
+function createEditOperations(executor: GuestExecutor, mounts: () => readonly Mount[], inStep: <T>(fn: () => Promise<T>) => Promise<T>): EditOperations {
+  const read = createReadOperations(executor, mounts, inStep);
+  const write = createWriteOperations(executor, mounts, inStep);
   return {
     readFile: read.readFile,
     writeFile: write.writeFile,
-    access: createAccess(executor, mounts, true),
+    access: createAccess(executor, mounts, true, inStep),
   };
 }
 
@@ -157,6 +154,7 @@ function createBashOperations(
   let nextId = 0;
   const createId = options.createId ?? (() => `command-${++nextId}`);
   const probe = options.probeShell ?? ((args) => executor.exec(args, { cwd: "/workspace", captureOutput: true }));
+  const inStep = options.inStep ?? (<T>(fn: () => Promise<T>) => fn());
   let shellPromise: Promise<string> | undefined;
   const shell = (): Promise<string> => {
     if (!shellPromise) {
@@ -184,33 +182,34 @@ function createBashOperations(
       const id = createId();
       if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid command id");
       const pgidFile = `/tmp/.pi-exec-${id}.pgid`;
-      await shell();
-      // Resolve mounts after the probe so a concurrent /sandbox recreate commits first.
-      const plan = planBashCommand(command, cwd, shellPath, pgidFile, mounts());
-      let completed = false;
-      try {
-        const result = await executor.exec(plan.args, {
-          cwd: plan.cwd,
-          signal,
-          timeoutMs,
-          timeoutSeconds: timeout,
-          captureOutput: false,
-          onData: (chunk) => onData(Buffer.from(chunk)),
-          onCancel: async () => {
-            await executor.exec(plan.cancelArgs, { cwd: "/workspace", user: "0", captureOutput: true });
-          },
-        });
-        completed = true;
-        return { exitCode: result.exitCode };
-      } catch (error) {
-        if (signal?.aborted) throw new Error("aborted");
-        throw error;
-      } finally {
-        // Cancellation cleanup is already in flight. Do not start a replacement just to clean up.
-        if (completed) {
-          await executor.exec(["rm", "-f", pgidFile], { cwd: "/workspace", user: "0", captureOutput: true }).catch(() => undefined);
+      return inStep(async () => {
+        // Resolve mounts inside the step so the command runs against one committed mount table.
+        const plan = planBashCommand(command, cwd, shellPath, pgidFile, mounts());
+        let completed = false;
+        try {
+          const result = await executor.exec(plan.args, {
+            cwd: plan.cwd,
+            signal,
+            timeoutMs,
+            timeoutSeconds: timeout,
+            captureOutput: false,
+            onData: (chunk) => onData(Buffer.from(chunk)),
+            onCancel: async () => {
+              await executor.exec(plan.cancelArgs, { cwd: "/workspace", user: "0", captureOutput: true });
+            },
+          });
+          completed = true;
+          return { exitCode: result.exitCode };
+        } catch (error) {
+          if (signal?.aborted) throw new Error("aborted");
+          throw error;
+        } finally {
+          // Cancellation cleanup is already in flight. Do not start a replacement just to clean up.
+          if (completed) {
+            await executor.exec(["rm", "-f", pgidFile], { cwd: "/workspace", user: "0", captureOutput: true }).catch(() => undefined);
+          }
         }
-      }
+      });
     },
   };
 }
@@ -221,10 +220,11 @@ export function createGuestOperations(
   options: GuestOperationsOptions = {},
 ): GuestOperations {
   const all = typeof table === "function" ? () => table().all : () => table.all;
+  const inStep = options.inStep ?? (<T>(fn: () => Promise<T>) => fn());
   return {
-    read: createReadOperations(executor, all),
-    write: createWriteOperations(executor, all),
-    edit: createEditOperations(executor, all),
-    bash: createBashOperations(executor, all, options),
+    read: createReadOperations(executor, all, inStep),
+    write: createWriteOperations(executor, all, inStep),
+    edit: createEditOperations(executor, all, inStep),
+    bash: createBashOperations(executor, all, { ...options, inStep }),
   };
 }

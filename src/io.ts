@@ -47,18 +47,27 @@ export async function canonicalMountDirectory(input: string, homeDir: string): P
 /**
  * Validate every mount spec before returning a new table, so a single bad spec
  * leaves the caller's committed list untouched (CON-03).
+ * `retained` lists committed canonical host paths that must still resolve to the
+ * same target, so an alias retargeted mid-session cannot silently move a mount.
  */
 export async function validateMountTable(
   localCwd: string,
   extraSpecs: readonly MountSpec[],
   homeDir: string,
+  retained: readonly string[] = [],
 ): Promise<MountTable> {
   const workspaceInput = resolveHostPath(localCwd, localCwd, homeDir);
   const workspace = await canonicalMountDirectory(workspaceInput, homeDir);
   const extras: MountInput[] = [];
+  const canonicalPaths: string[] = [];
   for (const spec of extraSpecs) {
     const input = resolveHostPath(spec.hostPath, localCwd, homeDir);
     const canonical = await canonicalMountDirectory(input, homeDir);
+    const expected = retained[extras.length];
+    if (expected !== undefined && expected !== canonical) {
+      throw new Error(`Mount source changed since it was mounted: ${spec.hostPath} now resolves to ${canonical}, previously ${expected}`);
+    }
+    canonicalPaths.push(canonical);
     extras.push({ hostPath: canonical, mode: spec.mode });
   }
   return createMountTable(workspace, extras);

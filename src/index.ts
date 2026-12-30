@@ -64,9 +64,11 @@ export default function (pi: ExtensionAPI) {
   let manager: SandboxManager | undefined;
   // The committed mount table; replaced only once the manager commits a recreation.
   let table: MountTable | undefined;
+  // Original specs for each extra mount, index-aligned with table.extras; used for unmount spelling.
   let tableSpecs: readonly MountSpec[] = [];
   let operations: GuestOperations | undefined;
   let initializing: Promise<GuestOperations> | undefined;
+  let stepRunner: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
   let commandQueue: Promise<void> = Promise.resolve();
 
   function flag(piApi: ExtensionAPI, name: string, fallback: string): string {
@@ -131,11 +133,20 @@ export default function (pi: ExtensionAPI) {
         port,
         onStateChange: (state) => updateStatus(state, sandbox, table),
       });
+      const inStep = async <T>(fn: () => Promise<T>): Promise<T> => {
+        const step = sandbox.beginStep();
+        try {
+          return await fn();
+        } finally {
+          sandbox.endStep();
+        }
+      };
       const guestOperations = createGuestOperations(sandbox, () => {
         if (!table) throw new Error("Sandbox mounts are not initialized");
         return table;
       }, {
         createId: randomUUID,
+        inStep,
         // The probe runs only against an already-running container so a stale mount list never starts one.
         probeShell: (args) => {
           const state = sandbox.getState();
@@ -143,6 +154,7 @@ export default function (pi: ExtensionAPI) {
           return sandbox.exec(args);
         },
       });
+      stepRunner = inStep;
       manager = sandbox;
       table = mounts;
       tableSpecs = specs;
@@ -190,8 +202,9 @@ export default function (pi: ExtensionAPI) {
 
   // Register overrides immediately: a startup failure must never expose Pi's local tools.
   pi.registerTool(createSandboxReadDefinition(lazyRead));
-  pi.registerTool(createSandboxWriteDefinition(lazyWrite, () => table?.all ?? [], () => ensureRunning()));
-  pi.registerTool(createSandboxEditDefinition(lazyEdit, () => table?.all ?? [], () => ensureRunning()));
+  const inStep = <T>(fn: () => Promise<T>): Promise<T> => (stepRunner ?? ((run: () => Promise<T>) => run()))(fn);
+  pi.registerTool(createSandboxWriteDefinition(lazyWrite, () => table?.all ?? [], () => ensureRunning(), inStep));
+  pi.registerTool(createSandboxEditDefinition(lazyEdit, () => table?.all ?? [], () => ensureRunning(), inStep));
   pi.registerTool(createSandboxBashDefinition(lazyBash));
 
   pi.on("tool_execution_start", (_event, context) => {
@@ -218,6 +231,7 @@ export default function (pi: ExtensionAPI) {
     table = undefined;
     tableSpecs = [];
     operations = undefined;
+    stepRunner = undefined;
     initializing = undefined;
     try {
       if (activeManager) await activeManager.shutdown();
@@ -299,7 +313,8 @@ export default function (pi: ExtensionAPI) {
     const addition = parseMountSpec(argument, active.localCwd, homedir());
     if (addition.mode !== "ro" && addition.mode !== "rw") throw new Error(`Invalid mount mode "${String(addition.mode)}" in ${argument}`);
     const nextSpecs = [...tableSpecs, addition];
-    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir());
+    const retained = active.mounts.extras.map((mount) => mount.hostPath);
+    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), retained);
     const added = nextTable.extras.at(-1);
     if (!added) throw new Error("Sandbox mount list is inconsistent");
     await recreateWith(context, nextSpecs, nextTable, `Mounted ${added.hostPath} at ${added.guestPath} (${added.mode}).`);
@@ -311,25 +326,30 @@ export default function (pi: ExtensionAPI) {
       notify(context, "Usage: /sandbox unmount <host-or-guest-path>", "error");
       return;
     }
-    const input = argument.trim();
-    let index = active.mounts.extras.findIndex((mount) => mount.guestPath === input || mount.hostPath === input);
-    if (index === -1) {
-      const resolved = resolveHostPath(input, active.localCwd, homedir());
-      index = active.mounts.extras.findIndex((mount) => mount.hostPath === resolved);
-    }
+    const input = argument;
+    const resolved = resolveHostPath(input, active.localCwd, homedir());
+    const index = active.mounts.extras.findIndex((mount, mountIndex) => {
+      if (mount.guestPath === input || mount.hostPath === input) return true;
+      if (mount.hostPath === resolved) return true;
+      // Match the spelling the user mounted (e.g. /tmp vs /private/tmp, or a symlink alias).
+      const spec = tableSpecs[mountIndex];
+      return spec !== undefined && spec.hostPath === resolved;
+    });
     if (index === -1) {
       throw new Error(`No extra mount matches ${input}`);
     }
     const removed = active.mounts.extras[index];
     if (!removed) throw new Error(`No extra mount matches ${input}`);
     const nextSpecs = tableSpecs.filter((_spec, specIndex) => specIndex !== index);
-    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir());
+    const retained = active.mounts.extras.filter((_mount, mountIndex) => mountIndex !== index).map((mount) => mount.hostPath);
+    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), retained);
     await recreateWith(context, nextSpecs, nextTable, `Unmounted ${removed.guestPath} (${removed.hostPath}).`);
   }
 
   async function handleReset(context: ExtensionContext): Promise<void> {
     const active = assertSessionReady();
-    const nextTable = await validateMountTable(active.localCwd, tableSpecs, homedir());
+    const retained = active.mounts.extras.map((mount) => mount.hostPath);
+    const nextTable = await validateMountTable(active.localCwd, tableSpecs, homedir(), retained);
     await recreateWith(context, tableSpecs, nextTable, "Sandbox reset.");
   }
 
@@ -342,8 +362,11 @@ export default function (pi: ExtensionAPI) {
     },
     handler: async (args, context) => {
       const task = commandQueue.then(async () => {
-        const [subcommand = "", ...rest] = args.trim().split(/\s+/);
-        const argument = rest.join(" ").trim();
+        // Split only the subcommand and its separator so whitespace inside a path survives.
+        const trimmedStart = args.replace(/^\s+/, "");
+        const match = /^(\S+)(?:[ \t]+([\s\S]*))?$/.exec(trimmedStart);
+        const subcommand = match?.[1] ?? "";
+        const argument = (match?.[2] ?? "").replace(/\s+$/, "");
         currentContext = context;
         try {
           switch (subcommand) {

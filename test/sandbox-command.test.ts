@@ -254,6 +254,109 @@ describe("/sandbox reset", () => {
     expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
     expect(harness.notifications.at(-1)?.message).toMatch(/container-local state/i);
   });
+
+  it("rejects recreation when a retained symlink mount now points elsewhere", async () => {
+    const one = path.join(mountRoot, "one");
+    const two = path.join(mountRoot, "two");
+    fs.mkdirSync(one, { recursive: true });
+    fs.mkdirSync(two, { recursive: true });
+    const link = path.join(mountRoot, "current");
+    fs.symlinkSync(one, link);
+    const harness = createHarness({ "sandbox-mount": link });
+    await harness.handlers.get("session_start")?.({}, harness.context);
+    expect(runCalls()[0]?.join(" ")).toContain(`source=${one}`);
+
+    fs.unlinkSync(link);
+    fs.symlinkSync(two, link);
+    const before = cliCalls().length;
+    await runCommand(harness, "reset");
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
+    expect(harness.notifications.at(-1)?.message).toMatch(/changed/i);
+    expect(cliCalls().slice(before).some((argv) => argv[0] === "rm")).toBe(false);
+  });
+
+  it("keeps retained mounts on their committed canonical paths when adding another", async () => {
+    const one = path.join(mountRoot, "keep-one");
+    fs.mkdirSync(one, { recursive: true });
+    const link = path.join(mountRoot, "alias");
+    fs.symlinkSync(one, link);
+    const harness = createHarness({ "sandbox-mount": link });
+    await harness.handlers.get("session_start")?.({}, harness.context);
+
+    await runCommand(harness, `mount ${vendorDir}`);
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
+    expect(runCalls().at(-1)?.join(" ")).toContain(`source=${one}`);
+  });
+});
+
+describe("/sandbox unmount aliases", () => {
+  it("accepts the original spelling of a mount whose canonical path differs", async () => {
+    const canonical = fs.realpathSync(mountRoot);
+    const linkParent = path.join(os.tmpdir(), `pi-sandbox-link-${process.pid}-${Date.now()}`);
+    fs.symlinkSync(mountRoot, linkParent);
+    const spelled = path.join(linkParent, "vendor");
+    try {
+      const harness = createHarness({ "sandbox-mount": spelled });
+      await harness.handlers.get("session_start")?.({}, harness.context);
+      expect(runCalls()[0]?.join(" ")).toContain(`source=${canonical}/vendor`);
+
+      await runCommand(harness, `unmount ${spelled}`);
+      expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
+      expect(harness.statuses.at(-1)).not.toContain("extra mount");
+    } finally {
+      fs.unlinkSync(linkParent);
+    }
+  });
+});
+
+describe("/sandbox path whitespace", () => {
+  it("keeps internal whitespace in a path intact", async () => {
+    const twoSpaces = path.join(mountRoot, "a  b");
+    fs.mkdirSync(twoSpaces, { recursive: true });
+    const harness = createHarness();
+    await harness.handlers.get("session_start")?.({}, harness.context);
+
+    await runCommand(harness, `mount ${twoSpaces}`);
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
+    expect(runCalls().at(-1)?.join(" ")).toContain(`source=${twoSpaces}`);
+
+    await runCommand(harness, `unmount ${twoSpaces}`);
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
+    expect(harness.statuses.at(-1)).not.toContain("extra mount");
+  });
+});
+
+describe("/sandbox during tool calls", () => {
+  it("refuses recreation while a write is in flight and keeps the write on its original mount", async () => {
+    const one = path.join(mountRoot, "one");
+    const two = path.join(mountRoot, "two");
+    const first = path.join(one, "data");
+    const second = path.join(two, "data");
+    fs.mkdirSync(first, { recursive: true });
+    fs.mkdirSync(second, { recursive: true });
+    let releaseMkdir: ((value: ContainerResult) => void) | undefined;
+    io.run.mockImplementation((argv: readonly string[]) => {
+      const text = (argv as string[]).join(" ");
+      if ((argv as string[])[0] === "exec" && text.includes("mkdir -p /mnt/data")) {
+        return new Promise<ContainerResult>((resolve) => { releaseMkdir = resolve; });
+      }
+      return Promise.resolve(ok());
+    });
+    const harness = createHarness({ "sandbox-mount": `${first},${second}` });
+    await harness.handlers.get("session_start")?.({}, harness.context);
+
+    const write = harness.tools.get("write");
+    const pending = write?.execute("call", { path: `${first}/f.txt`, content: "x" }, undefined, undefined, harness.context);
+    await vi.waitFor(() => expect(releaseMkdir).toBeDefined());
+    await runCommand(harness, `unmount ${first}`);
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
+    expect(harness.notifications.at(-1)?.message).toMatch(/in progress/i);
+    releaseMkdir?.(ok());
+    await expect(pending).resolves.toMatchObject({ content: [{ type: "text", text: `Successfully wrote to ${first}/f.txt` }] });
+    const execTexts = cliCalls().filter((argv) => argv[0] === "exec").map((argv) => argv.join(" "));
+    expect(execTexts.some((text) => text.endsWith(`/mnt/data/f.txt`))).toBe(true);
+    expect(execTexts.some((text) => text.includes("/mnt/data-2/f.txt"))).toBe(false);
+  });
 });
 
 describe("/sandbox without an active session", () => {

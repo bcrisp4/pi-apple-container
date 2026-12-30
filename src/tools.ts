@@ -61,6 +61,7 @@ export function createSandboxWriteDefinition(
   operations: WriteOperations,
   getMounts: () => readonly Mount[],
   ready: () => Promise<unknown>,
+  inStep: <T>(fn: () => Promise<T>) => Promise<T> = (fn) => fn(),
 ) {
   return defineTool({
     name: "write",
@@ -72,17 +73,20 @@ export function createSandboxWriteDefinition(
     constrainedSampling: { type: "json_schema", strict: "prefer" },
     async execute(_toolCallId, { path: inputPath, content }, signal) {
       await ready();
-      const guestPath = toGuestPath(inputPath, getMounts());
-      return withLexicalMutationQueues([guestPath], async () => {
-        throwIfAborted(signal);
-        await operations.mkdir(path.posix.dirname(guestPath));
-        throwIfAborted(signal);
-        await operations.writeFile(guestPath, content);
-        throwIfAborted(signal);
-        return {
-          content: [{ type: "text" as const, text: `Successfully wrote to ${inputPath}` }],
-          details: undefined,
-        };
+      // Pin one container generation and mount table for the whole call, including queue waits.
+      return inStep(async () => {
+        const guestPath = toGuestPath(inputPath, getMounts());
+        return withLexicalMutationQueues([guestPath], async () => {
+          throwIfAborted(signal);
+          await operations.mkdir(path.posix.dirname(guestPath));
+          throwIfAborted(signal);
+          await operations.writeFile(guestPath, content);
+          throwIfAborted(signal);
+          return {
+            content: [{ type: "text" as const, text: `Successfully wrote to ${inputPath}` }],
+            details: undefined,
+          };
+        });
       });
     },
   });
@@ -122,6 +126,7 @@ export function createSandboxEditDefinition(
   operations: EditOperations,
   getMounts: () => readonly Mount[],
   ready: () => Promise<unknown>,
+  inStep: <T>(fn: () => Promise<T>) => Promise<T> = (fn) => fn(),
 ) {
   return defineTool<typeof editSchema, EditToolDetails | undefined>({
     name: "edit",
@@ -138,16 +143,18 @@ export function createSandboxEditDefinition(
     prepareArguments: prepareEditArguments,
     async execute(_toolCallId, input, signal) {
       await ready();
-      const mounts = getMounts();
       if (!Array.isArray(input.edits) || input.edits.length === 0) {
         throw new Error("Edit tool input is invalid. edits must contain at least one replacement.");
       }
-      const candidates = readCandidates(input.path);
-      const guestCandidates = candidates.map((candidate) => ({
-        candidate,
-        guestPath: toGuestPath(candidate.absolutePath, mounts),
-      }));
-      return withLexicalMutationQueues(guestCandidates.map(({ guestPath }) => guestPath), async () => {
+      // Pin one container generation and mount table for the whole call, including queue waits.
+      return inStep(async () => {
+        const mounts = getMounts();
+        const candidates = readCandidates(input.path);
+        const guestCandidates = candidates.map((candidate) => ({
+          candidate,
+          guestPath: toGuestPath(candidate.absolutePath, mounts),
+        }));
+        return withLexicalMutationQueues(guestCandidates.map(({ guestPath }) => guestPath), async () => {
         throwIfAborted(signal);
         let selected: (typeof guestCandidates)[number] | undefined;
         let absence: unknown;
@@ -188,6 +195,7 @@ export function createSandboxEditDefinition(
           }],
           details,
         };
+        });
       });
     },
     // Display-only: the built-in edit preview reads host files and is unsafe here.

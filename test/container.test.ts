@@ -26,6 +26,12 @@ function result(exitCode = 0): ContainerResult {
   return { exitCode, stdout: new Uint8Array(), stderr: new Uint8Array() };
 }
 
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100 && !predicate(); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 function fakePort(implementation?: (argv: readonly string[]) => Promise<ContainerResult>) {
   const calls: string[][] = [];
   const port: ContainerPort = {
@@ -224,5 +230,91 @@ describe("SandboxManager recreation", () => {
     await manager.recreate([workspace, extra]);
     expect(manager.getState()).toBe("RUNNING");
     expect(calls.filter((args) => args[0] === "run")).toHaveLength(2);
+  });
+
+  it("cancels the replacement when shutdown arrives during removal", async () => {
+    let releaseRemoval: ((value: ContainerResult) => void) | undefined;
+    let blockRemoval = false;
+    const { port, calls } = fakePort((argv) => {
+      if (argv[0] === "rm" && blockRemoval) {
+        blockRemoval = false;
+        return new Promise<ContainerResult>((resolve) => {
+          releaseRemoval = resolve;
+        });
+      }
+      return Promise.resolve(result());
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+
+    blockRemoval = true;
+    const recreation = manager.recreate([workspace, extra]);
+    await waitFor(() => releaseRemoval !== undefined);
+    const stopping = manager.shutdown();
+    releaseRemoval?.(result());
+
+    await expect(recreation).rejects.toThrow(/shutdown/i);
+    await stopping;
+    expect(manager.getState()).toBe("IDLE");
+    expect(manager.getMounts()).toEqual([workspace]);
+    expect(calls.filter((args) => args[0] === "rm")).toHaveLength(1);
+    expect(calls.filter((args) => args[0] === "run")).toHaveLength(1);
+  });
+
+  it("removes the replacement when shutdown arrives during its startup", async () => {
+    let releaseReplacement: ((value: ContainerResult) => void) | undefined;
+    let runs = 0;
+    const { port, calls } = fakePort((argv) => {
+      if (argv[0] === "run" && ++runs === 2) {
+        return new Promise<ContainerResult>((resolve) => {
+          releaseReplacement = resolve;
+        });
+      }
+      return Promise.resolve(result());
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+
+    const recreation = manager.recreate([workspace, extra]);
+    await waitFor(() => releaseReplacement !== undefined);
+    const stopping = manager.shutdown();
+    releaseReplacement?.(result());
+
+    await expect(recreation).rejects.toThrow(/shutdown/i);
+    await stopping;
+    expect(manager.getState()).toBe("IDLE");
+    expect(calls.filter((args) => args[0] === "rm")).toHaveLength(2);
+    expect(manager.getMounts()).toEqual([workspace]);
+  });
+
+  it("rejects an invalid proposed mount without any CLI call", async () => {
+    const { port, calls } = fakePort();
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+
+    const comma: Mount = { hostPath: "/a,b" as CanonicalHostDir, guestPath: guestPath("/mnt/a,b"), mode: "ro" };
+    await expect(manager.recreate([workspace, comma])).rejects.toThrow(/comma/i);
+    expect(manager.getState()).toBe("RUNNING");
+    expect(manager.getMounts()).toEqual([workspace]);
+    expect(calls.filter((args) => args[0] === "rm")).toHaveLength(0);
+    expect(calls.filter((args) => args[0] === "run")).toHaveLength(1);
+  });
+
+  it("refuses recreation while a tool call step is in flight and rejects stale steps", async () => {
+    const { port, calls } = fakePort();
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+    const token = manager.beginStep();
+    await expect(manager.recreate([workspace, extra])).rejects.toThrow(/in progress/i);
+    expect(calls.filter((args) => args[0] === "rm")).toHaveLength(0);
+    await expect(manager.exec(["cat"], { step: token })).resolves.toMatchObject({ exitCode: 0 });
+
+    // A replacement that started before a step invalidates that step's later commands.
+    manager.endStep();
+    const stale = manager.beginStep();
+    manager.endStep();
+    await manager.recreate([workspace, extra]);
+    await expect(manager.exec(["cat"], { step: stale })).rejects.toThrow(/recreated/i);
+    expect(calls.filter((args) => args[0] === "exec")).toHaveLength(1);
   });
 });
