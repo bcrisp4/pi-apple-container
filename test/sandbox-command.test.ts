@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHarness, runCommand } from "./harness.ts";
+import { createHarness, fixtureCalls, runCommand } from "./harness.ts";
 import type { ContainerResult } from "../src/container.ts";
 
 const io = vi.hoisted(() => ({ run: vi.fn() }));
@@ -128,6 +128,19 @@ describe("/sandbox mount and unmount", () => {
     expect(cliCalls().filter((argv) => argv[0] === "rm")).toHaveLength(0);
     expect(runCalls()).toHaveLength(1);
     expect(harness.statuses.length).toBe(statusBefore);
+
+    for (const [target, error] of [
+      ["missing", /cannot be resolved/],
+      [singleFile, /not a directory/],
+      [workspaceDir, /Duplicate mount/],
+    ] as const) {
+      const link = path.join(mountRoot, `link-${path.basename(target)}`);
+      fs.symlinkSync(target, link);
+      await runCommand(harness, `mount ${link}`);
+      expect(harness.notifications.at(-1)?.message).toMatch(error);
+    }
+    expect(harness.statuses.length).toBe(statusBefore);
+    expect(cliCalls().filter((argv) => argv[0] === "rm")).toHaveLength(0);
 
     await runCommand(harness, `mount ${singleFile}`);
     expect(harness.notifications.at(-1)?.message).toMatch(/not a directory/i);
@@ -419,4 +432,30 @@ describe("/sandbox without an active session", () => {
     expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
     expect(harness.notifications.at(-1)?.message).toMatch(/not active/i);
   });
+});
+
+describe("unavailable container backend", () => {
+  it.each(["spawn container ENOENT", "container-apiserver unavailable", "image not found"])(
+    "keeps every registered tool sandboxed after %s",
+    async (failure) => {
+      if (failure === "spawn container ENOENT") {
+        io.run.mockRejectedValue(new Error(failure));
+      } else {
+        io.run.mockResolvedValue({ ...ok(), exitCode: 1, stderr: Buffer.from(failure) });
+      }
+      const pi = createHarness();
+      const file = path.join(workspaceDir, "marker");
+      fs.writeFileSync(file, "original");
+      await expect(pi.handlers.get("session_start")!({}, pi.context)).rejects.toThrow(failure);
+      const args = fixtureCalls(file);
+      for (const [name, input] of Object.entries(args)) {
+        const call = pi.tools.get(name)!.execute("failed", input, undefined, undefined, pi.context);
+        await expect(call).rejects.toThrow(name === "bash" ? "tool execution is unavailable" : failure);
+        expect(fs.readFileSync(file, "utf8")).toBe("original");
+      }
+      const shell = pi.handlers.get("user_bash")!({}, pi.context).operations;
+      await expect(shell.exec(args.bash.command, workspaceDir, { onData: () => {} })).rejects.toThrow(failure);
+      expect(fs.readFileSync(file, "utf8")).toBe("original");
+    },
+  );
 });

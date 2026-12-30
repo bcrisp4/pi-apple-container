@@ -63,6 +63,6 @@ Wait for the current turn to finish before changing mounts or resetting. Mount, 
 - The VM has unrestricted outbound network access. Anything readable, including secrets in the project or read-only mounts, can be sent off the machine. Keep sensitive files outside all mounts.
 - The extension does not forward host environment variables, provider credentials or the SSH agent. Run authenticated Git operations on the host after review. Use trusted images only.
 - Only the tools listed above are covered. Pi itself, other extensions, MCP servers and additional tools such as `grep`, `find` and `ls` can access the host. Enable only trusted components. This setup is for one developer.
-- Once loaded, sandboxed tools report startup and execution failures without falling back to macOS. If startup fails, check `container system status` and rebuild a missing local image with `just build-image`. After a forced Pi exit, use `container list --all` to identify an orphan and `container rm -f <name>` to remove only that VM.
+- Once loaded, sandboxed tools report startup and execution failures without falling back to macOS. If startup fails, check `container system status` and rebuild a missing local image with `(cd ~/src/pi-apple-container && just build-image)`. After a forced Pi exit, use `container list --all` to identify an orphan and `container rm -f <name>` to remove only that VM.
 
 See the [threat model](DESIGN.md#security), [security policy](SECURITY.md) and [contributor checks](CONTRIBUTING.md#tests-and-verification).

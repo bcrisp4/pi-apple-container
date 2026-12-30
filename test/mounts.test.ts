@@ -19,7 +19,7 @@ describe("mounts", () => {
 
     expect(toGuestPath("/a/b/c/file.txt", table.all)).toBe("/mnt/c/file.txt");
     expect(toGuestPath("/a/app/file.txt", table.all)).toBe("/workspace/app/file.txt");
-    expect(toGuestPath("/a/app-secrets/file.txt", table.all)).toBe("/workspace/app-secrets/file.txt");
+    expect(toGuestPath("/a/b-secrets/file.txt", table.all)).toBe("/workspace/b-secrets/file.txt");
   });
 
   it("resolves relative paths in the guest and is idempotent", () => {

@@ -3,8 +3,8 @@ import path from "node:path";
 
 const sourceRoot = path.resolve("src");
 const forbidden = [
-  { pattern: /from\s+["']node:fs(?:\/promises)?["']|from\s+["']fs(?:\/promises)?["']/, file: "operations.ts", reason: "INV-09: file tools must not use host fs" },
-  { pattern: /createLocalBashOperations|createWriteTool|createEditTool|withFileMutationQueue/, file: "all", reason: "INV-01/INV-09: host execution and host mutation queues are forbidden" },
+  { pattern: /from\s+["']node:fs(?:\/promises)?["']|from\s+["']fs(?:\/promises)?["']/, files: ["operations.ts", "mounts.ts"], reason: "INV-09: file tools must not use host fs" },
+  { pattern: /createLocalBashOperations|createWriteTool|createEditTool|withFileMutationQueue/, reason: "INV-01/INV-09: host execution and host mutation queues are forbidden" },
 ];
 
 async function filesUnder(directory) {
@@ -23,7 +23,7 @@ for (const file of await filesUnder(sourceRoot)) {
   const source = await readFile(file, "utf8");
   const relative = path.relative(sourceRoot, file);
   for (const rule of forbidden) {
-    if (rule.file !== "all" && rule.file !== relative) continue;
+    if (rule.files && !rule.files.includes(relative)) continue;
     if (rule.pattern.test(source)) {
       console.error(`${relative}: ${rule.reason}`);
       failed = true;
