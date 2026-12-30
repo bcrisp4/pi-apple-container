@@ -127,14 +127,46 @@ export class SandboxManager {
   private state: SandboxState = "IDLE";
   private starting: Promise<string> | undefined;
   private stopping: Promise<void> | undefined;
+  private recreating: Promise<string> | undefined;
+  private mounts: readonly Mount[];
+  private activeSteps = 0;
+  private recreationCancelled = false;
 
   constructor(options: SandboxManagerOptions) {
     this.options = options;
     this.name = options.name;
+    this.mounts = options.mounts;
   }
 
   getState(): SandboxState {
     return this.state;
+  }
+
+  /** The committed mount list; changes only after a replacement container reaches RUNNING. */
+  getMounts(): readonly Mount[] {
+    return this.mounts;
+  }
+
+  /** Marks the start of a tool call; recreation is refused until endStep(). */
+  beginStep(): void {
+    this.activeSteps++;
+  }
+
+  endStep(): void {
+    this.activeSteps = Math.max(0, this.activeSteps - 1);
+  }
+
+  /** Inspector state for `/sandbox status`; returns undefined when the CLI cannot report one. */
+  async inspectState(): Promise<string | undefined> {
+    try {
+      const result = await this.options.port.run(["inspect", this.name], { captureOutput: true });
+      if (result.exitCode !== 0) return undefined;
+      const inspected = JSON.parse(new TextDecoder().decode(result.stdout)) as Array<{ status?: { state?: string } }>;
+      const state = inspected[0]?.status?.state;
+      return typeof state === "string" ? state : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private transition(state: SandboxState): void {
@@ -143,8 +175,16 @@ export class SandboxManager {
   }
 
   ensureRunning(): Promise<string> {
+    // Tool paths are translated before exec, so a tool call must not enter until recreation commits.
+    if (this.recreating) {
+      return Promise.reject(new Error("Sandbox is being recreated; tool execution is unavailable until it finishes"));
+    }
     if (this.state === "RUNNING") return Promise.resolve(this.name);
-    if (this.state === "STARTING" && this.starting) return this.starting;
+    if (this.state === "STARTING") {
+      return this.starting
+        ? this.starting
+        : Promise.reject(new Error("Sandbox is starting; tool execution is unavailable"));
+    }
     if (this.state === "STOPPING") {
       return Promise.reject(new Error("Sandbox is stopping; tool execution is unavailable"));
     }
@@ -155,10 +195,11 @@ export class SandboxManager {
     return starting;
   }
 
-  private async start(): Promise<string> {
+  private async start(proposedMounts: readonly Mount[] = this.mounts): Promise<string> {
     try {
-      const result = await this.options.port.run(buildRunArgs(this.options));
+      const result = await this.options.port.run(buildRunArgs({ ...this.options, mounts: proposedMounts }));
       if (result.exitCode !== 0) throw resultError(result, "startup");
+      this.mounts = proposedMounts;
       this.transition("RUNNING");
       return this.name;
     } catch (error) {
@@ -177,9 +218,90 @@ export class SandboxManager {
     }
   }
 
+  /**
+   * Delete the current container and start a replacement with the proposed mounts.
+   * Conforms to CON-04: mounts commit only once the replacement reaches RUNNING.
+   */
+  recreate(mounts: readonly Mount[]): Promise<string> {
+    if (this.state === "STARTING" || this.state === "STOPPING") {
+      return Promise.reject(new Error(`Cannot recreate sandbox while it is ${this.state.toLowerCase()}`));
+    }
+    if (this.activeSteps > 0) {
+      return Promise.reject(new Error("Cannot recreate sandbox while a tool call is in progress"));
+    }
+    // Validate the replacement argv before touching the running VM (CON-03).
+    try {
+      buildRunArgs({ ...this.options, mounts });
+    } catch (error) {
+      return Promise.reject(error);
+    }
+
+    this.recreationCancelled = false;
+    const previousMounts = this.mounts;
+    const recreation = (async () => {
+      const wasRunning = this.state === "RUNNING";
+      if (wasRunning) {
+        this.transition("STOPPING");
+        try {
+          await this.removeContainer();
+        } catch (error) {
+          if (this.recreationCancelled) {
+            if (await this.cleanupAfterFailure()) this.transition("IDLE");
+            throw this.recreationRejection();
+          }
+          if (await this.cleanupAfterFailure()) this.transition("IDLE");
+          throw error;
+        }
+        if (this.recreationCancelled) {
+          this.transition("IDLE");
+          throw this.recreationRejection();
+        }
+        this.transition("IDLE");
+      }
+      this.transition("STARTING");
+      try {
+        const name = await this.start(mounts);
+        if (this.recreationCancelled) {
+          // Shutdown arrived during startup: undo the commit and hand the replacement
+          // to shutdown's STOPPING cleanup so an unconfirmed removal stays retryable (INV-08).
+          this.mounts = previousMounts;
+          if (this.state === "RUNNING") this.transition("STOPPING");
+          throw this.recreationRejection();
+        }
+        return name;
+      } catch (error) {
+        if (this.recreationCancelled) throw this.recreationRejection();
+        throw error;
+      }
+    })();
+    // Avoid an unhandled rejection when shutdown cancels a recreation nobody awaits yet.
+    recreation.catch(() => undefined);
+    this.recreating = recreation;
+    void recreation.finally(() => {
+      if (this.recreating === recreation) this.recreating = undefined;
+    }).catch(() => undefined);
+    return recreation;
+  }
+
+  private recreationRejection(): Error {
+    return new Error("Sandbox recreation was cancelled by shutdown");
+  }
+
+  private async removeContainer(): Promise<void> {
+    let result: ContainerResult;
+    try {
+      result = await this.options.port.run(["rm", "-f", this.name]);
+    } catch (error) {
+      throw new Error(`Sandbox recreation failed: ${errorMessage(error)}`, { cause: error });
+    }
+    if (result.exitCode !== 0 && !isNotFoundResult(result)) {
+      throw new Error(`Sandbox recreation failed: ${resultError(result, "recreate").message}`);
+    }
+  }
+
   async exec(args: readonly string[], options: ExecOptions = {}): Promise<ContainerResult> {
-    const name = await this.ensureRunning();
     const { cwd, user, ...runOptions } = options;
+    const name = await this.ensureRunning();
     let result: ContainerResult;
     try {
       result = await this.options.port.run(buildExecArgs(name, args, { cwd, user, input: options.input }), runOptions);
@@ -221,19 +343,17 @@ export class SandboxManager {
 
   shutdown(): Promise<void> {
     if (this.state === "IDLE") return Promise.resolve();
+    // A recreation in flight must not start a replacement after shutdown begins.
+    if (this.state === "STARTING" || this.state === "STOPPING") this.recreationCancelled = true;
     if (this.stopping) return this.stopping;
 
-    if (this.state === "STARTING") {
-      const starting = this.starting;
-      const stopping = (async () => {
-        if (starting) await starting.catch(() => undefined);
-        await this.stopRunning();
-      })();
-      this.stopping = stopping;
-      return stopping;
-    }
-
-    const stopping = this.stopRunning();
+    const starting = this.starting;
+    const recreating = this.recreating;
+    const stopping = (async () => {
+      if (recreating) await recreating.catch(() => undefined);
+      if (starting) await starting.catch(() => undefined);
+      await this.stopRunning();
+    })();
     this.stopping = stopping;
     return stopping;
   }
