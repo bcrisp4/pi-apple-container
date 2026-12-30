@@ -6,3 +6,8 @@ test:
 
 typecheck:
     npm run typecheck
+
+image := "pi-sandbox:latest"
+
+build-image:
+    container build -t {{image}} .

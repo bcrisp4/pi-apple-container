@@ -14,11 +14,11 @@
 | `DESIGN.md` | Approved architecture, interfaces, threat model, and milestones. |
 | `docs/invariants.md` | Numbered security invariants (`INV-*`), module contracts (`CON-*`), and verification stack. |
 | `SECURITY.md` | Vulnerability report process and security boundary scope. |
-| `.github/` | CI, CodeQL, dependency review, Dependabot, and PR template. |
+| `.github/` | CI, image publishing, CodeQL, dependency review, Dependabot, and PR template. |
 | `scripts/setup-github.sh` | Idempotent GitHub repository settings and ruleset script. |
 | `src/` | Pi TypeScript extension modules. |
 | `justfile` | Local lint, typecheck, and test tasks. |
-| `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image. |
+| `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image, built with `just build-image` and published to `ghcr.io/bcrisp4/pi-apple-container` on `main` and `v*` tags. |
 
 ## Develop safely
 

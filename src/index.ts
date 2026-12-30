@@ -27,7 +27,7 @@ interface SandboxConfig {
 }
 
 const DEFAULT_CONFIG: SandboxConfig = {
-  image: "ubuntu:26.04",
+  image: "pi-sandbox:latest",
   cpus: 4,
   memory: "4g",
   mount: undefined,
