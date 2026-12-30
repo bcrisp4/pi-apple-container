@@ -243,6 +243,7 @@ For any user-supplied `--sandbox-image`, the extension never assumes a `dev` use
 | --- | --- | --- | --- |
 | Compile-time types | TypeScript `strict` + branded types (`CanonicalHostDir`, `GuestPath`, `ValidatedMount`) | `INV-02`, `INV-05`, `INV-09` | CI and local |
 | Static import rules | Linter restricted-import rules (`node:fs` banned in `operations.ts`, `createLocalBashOperations`, `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` banned in `src/`) | `INV-01`, `INV-09` | CI and local |
+| [Provider request test](../test/provider-prompt.test.ts) | A real Pi session sends two turns to a loopback model endpoint. Check the guest cwd, sandbox context and mount list before and after unmount. | `CON-05` | CI and local |
 | Full-stack `fs` spy tests | End-to-end tool `execute()` and `renderCall` / `renderResult` tests (with completed args and async settle) with spies on `node:fs` and `node:fs/promises` across `read`, `write`, `edit`, `bash`, and `user_bash` | `INV-01`, `INV-09` | CI and local |
 | Property-based and model-based tests | `fast-check` (pure properties + `fc.asyncModelRun`) | `INV-02`, `INV-05`, `INV-06`, `INV-08`, `CON-03`, `CON-04` | CI and local |
 | Live VM integration tests | Real Apple `container` CLI against `ubuntu:26.04` and minimal custom images | `INV-01`, `INV-03`, `INV-04`, `INV-07`, `INV-09`, `CON-01`, `CON-02`, `CON-06` | Local macOS Apple silicon |
