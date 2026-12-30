@@ -43,6 +43,7 @@ function createHarness(flags: Record<string, string> = {}) {
   const commands = new Map<string, Command>();
   const notifications: Array<{ message: string; type: string | undefined }> = [];
   const statuses: Array<string | undefined> = [];
+  let idle = true;
   const pi = {
     registerFlag: () => undefined,
     getFlag: (name: string) => flags[name],
@@ -61,13 +62,14 @@ function createHarness(flags: Record<string, string> = {}) {
   const context = {
     cwd: workspaceDir,
     hasUI: true,
+    isIdle: () => idle,
     ui: {
       notify: (message: string, type?: string) => notifications.push({ message, type }),
       setStatus: (_key: string, text: string | undefined) => statuses.push(text),
       theme: { fg: (_color: string, text: string) => text },
     },
   } as unknown as ExtensionCommandContext;
-  return { handlers, tools, commands, notifications, statuses, context };
+  return { handlers, tools, commands, notifications, statuses, context, setIdle: (value: boolean) => { idle = value; } };
 }
 
 async function runCommand(harness: ReturnType<typeof createHarness>, args: string): Promise<void> {
@@ -349,6 +351,50 @@ describe("/sandbox mount path stability", () => {
 
     await runCommand(harness, "reset");
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${second},target=/mnt/data-2`);
+  });
+});
+
+describe("/sandbox during an active turn", () => {
+  it("rejects unmount followed by a same-basename mount while the agent is streaming", async () => {
+    const first = path.join(mountRoot, "turn-one", "data");
+    const second = path.join(mountRoot, "turn-two", "data");
+    const third = path.join(mountRoot, "turn-three", "data");
+    fs.mkdirSync(first, { recursive: true });
+    fs.mkdirSync(second, { recursive: true });
+    fs.mkdirSync(third, { recursive: true });
+    const harness = createHarness({ "sandbox-mount": `${first},${second}` });
+    await harness.handlers.get("session_start")?.({}, harness.context);
+    const before = cliCalls().length;
+    const beforeStatus = harness.statuses.at(-1);
+
+    harness.setIdle(false);
+    await runCommand(harness, "unmount /mnt/data");
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
+    expect(harness.notifications.at(-1)?.message).toMatch(/running/i);
+    await runCommand(harness, `mount ${third}:rw`);
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
+    expect(harness.notifications.at(-1)?.message).toMatch(/running/i);
+    await runCommand(harness, "reset");
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
+
+    expect(cliCalls().slice(before)).toEqual([]);
+    expect(harness.statuses.at(-1)).toBe(beforeStatus);
+    const prompt = await harness.handlers.get("before_agent_start")?.({
+      systemPrompt: `Current working directory: ${workspaceDir}`,
+    }, harness.context);
+    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data (ro) -> ${first}`);
+    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+
+    harness.setIdle(true);
+    await runCommand(harness, "unmount /mnt/data");
+    await runCommand(harness, `mount ${third}:rw`);
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
+    expect(runCalls().at(-1)?.join(" ")).toContain(`source=${third},target=/mnt/data `);
+    const refreshed = await harness.handlers.get("before_agent_start")?.({
+      systemPrompt: `Current working directory: ${workspaceDir}`,
+    }, harness.context);
+    expect(refreshed.systemPrompt).toContain(`Extra mount: /mnt/data (rw) -> ${third}`);
+    expect(refreshed.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
   });
 });
 

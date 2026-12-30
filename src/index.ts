@@ -296,6 +296,10 @@ export default function (pi: ExtensionAPI) {
   // Commit a recreated sandbox and its mount table together, then refresh the UI (CON-04).
   async function recreateWith(context: ExtensionContext, nextSpecs: readonly MountSpec[], nextTable: MountTable, success: string): Promise<void> {
     const { sandbox } = assertSessionReady();
+    // A streaming turn holds a prompt with the old mount mapping; a reused guest path could redirect it.
+    if (!context.isIdle()) {
+      throw new Error("Cannot change sandbox mounts while the agent is running; wait for the turn to finish");
+    }
     await sandbox.recreate(nextTable.all);
     table = nextTable;
     tableSpecs = nextSpecs;
