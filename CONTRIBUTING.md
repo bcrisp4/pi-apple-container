@@ -54,9 +54,11 @@ uvx zizmor .github/workflows
 uvx --from actionlint-py actionlint
 ```
 
-Once TypeScript code lands in `src/`, run the `just` lint, typecheck, and test recipes too.
+Run `npm ci` and `just check` for lint, typechecking and unit tests.
 
 ## Tests and verification
+
+Run `just integration` locally with Apple Container running and `pi-sandbox:latest` built. The suite uses temporary projects and disposable VMs, including one it removes mid-session to check failure handling. It needs no provider credentials. CI runs the portable checks only.
 
 Write a failing test first for any change to behaviour that callers rely on. Prefer real-path tests against Apple Container over mocks of the `container` CLI.
 

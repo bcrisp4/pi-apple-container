@@ -11,3 +11,6 @@ image := "pi-sandbox:latest"
 
 build-image:
     container build -t {{image}} .
+
+integration:
+    npm test -- --mode integration

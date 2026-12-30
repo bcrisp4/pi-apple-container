@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createHarness, runCommand } from "./harness.ts";
 import type { ContainerResult } from "../src/container.ts";
 
 const io = vi.hoisted(() => ({ run: vi.fn() }));
@@ -17,12 +17,6 @@ vi.mock("../src/io.ts", async (importOriginal) => {
   };
 });
 
-import extension from "../src/index.ts";
-
-type Handler = (event: any, context: ExtensionContext) => any;
-type Command = { handler: (args: string, context: ExtensionCommandContext) => Promise<void> };
-type Tool = { name: string; execute: (...args: unknown[]) => Promise<any> };
-
 const mountRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-sandbox-m3-")));
 const workspaceDir = path.join(mountRoot, "demo");
 const vendorDir = path.join(mountRoot, "vendor");
@@ -35,45 +29,6 @@ fs.writeFileSync(singleFile, "not a directory");
 
 function ok(): ContainerResult {
   return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
-}
-
-function createHarness(flags: Record<string, string> = {}) {
-  const handlers = new Map<string, Handler>();
-  const tools = new Map<string, Tool>();
-  const commands = new Map<string, Command>();
-  const notifications: Array<{ message: string; type: string | undefined }> = [];
-  const statuses: Array<string | undefined> = [];
-  let idle = true;
-  const pi = {
-    registerFlag: () => undefined,
-    getFlag: (name: string) => flags[name],
-    registerTool: (tool: Tool) => {
-      tools.set(tool.name, tool);
-    },
-    registerCommand: (name: string, command: Command) => {
-      commands.set(name, command);
-    },
-    on: (event: string, handler: Handler) => {
-      handlers.set(event, handler);
-      return () => undefined;
-    },
-  } as unknown as ExtensionAPI;
-  extension(pi);
-  const context = {
-    cwd: workspaceDir,
-    hasUI: true,
-    isIdle: () => idle,
-    ui: {
-      notify: (message: string, type?: string) => notifications.push({ message, type }),
-      setStatus: (_key: string, text: string | undefined) => statuses.push(text),
-      theme: { fg: (_color: string, text: string) => text },
-    },
-  } as unknown as ExtensionCommandContext;
-  return { handlers, tools, commands, notifications, statuses, context, setIdle: (value: boolean) => { idle = value; } };
-}
-
-async function runCommand(harness: ReturnType<typeof createHarness>, args: string): Promise<void> {
-  await harness.commands.get("sandbox")?.handler(args, harness.context);
 }
 
 function cliCalls(): string[][] {
