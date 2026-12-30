@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildSystemPrompt, normalizeBuildSystemPromptOptions } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js";
 import { checkHostLookups } from "./renderer-check.ts";
 import { createHarness, fixtureCalls, runCommand } from "./harness.ts";
 import type { ContainerResult } from "../src/container.ts";
@@ -30,6 +31,16 @@ fs.writeFileSync(singleFile, "not a directory");
 
 function ok(): ContainerResult {
   return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
+}
+
+async function renderPrompt(harness: ReturnType<typeof createHarness>, forceSystemPrompt?: string) {
+  const options = normalizeBuildSystemPromptOptions({ cwd: workspaceDir, appendSystemPrompt: "Project instructions" });
+  if (forceSystemPrompt !== undefined) options.forceSystemPrompt = forceSystemPrompt;
+  const result = await harness.handlers.get("before_agent_start")!({
+    systemPrompt: buildSystemPrompt(options),
+    systemPromptOptions: options,
+  }, harness.context);
+  return result?.systemPrompt ?? buildSystemPrompt(options);
 }
 
 function cliCalls(): string[][] {
@@ -61,6 +72,26 @@ it("executes and renders completed tool calls without host file lookups", async 
   const pi = createHarness();
   await pi.handlers.get("session_start")!({}, pi.context);
   await checkHostLookups(pi);
+});
+
+describe("sandbox system prompt", () => {
+  it.each([
+    ["structured", undefined],
+    ["overridden", buildSystemPrompt({ cwd: workspaceDir, customPrompt: "Project instructions" })],
+    ["plain text", `Project instructions\nCurrent working directory: ${workspaceDir}`],
+    ["without a cwd", "Project instructions"],
+  ] as const)("gives the %s prompt only the guest cwd and explains the VM", async (_mode, override) => {
+    const harness = createHarness();
+    await harness.handlers.get("session_start")!({}, harness.context);
+    const prompt = await renderPrompt(harness, override);
+    expect(prompt).not.toContain(workspaceDir);
+    expect(prompt.match(/<cwd>[\s\S]*?<\/cwd>/g)).toEqual(["<cwd>\n/workspace\n</cwd>"]);
+    expect(prompt).toContain("Project instructions");
+    expect(prompt).toContain("macOS");
+    expect(prompt).toContain("Linux VM");
+    expect(prompt).toContain("read-write");
+    expect(prompt).toContain("persist");
+  });
 });
 
 describe("/sandbox status", () => {
@@ -113,11 +144,9 @@ describe("/sandbox mount and unmount", () => {
     expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
     expect(harness.notifications.at(-1)?.message).toMatch(/container-local state/i);
 
-    const prompt = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}\nOther instructions`,
-    }, harness.context);
-    expect(prompt.systemPrompt).toContain("Current working directory: /workspace");
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/vendor (rw) -> ${vendorDir}`);
+    const prompt = await renderPrompt(harness);
+    expect(prompt).toContain("<cwd>\n/workspace\n</cwd>");
+    expect(prompt).toContain(`Extra mount: /mnt/vendor (rw) -> ${vendorDir}`);
 
     await runCommand(harness, `mount ${otherDir}`);
     const write = harness.tools.get("write");
@@ -208,8 +237,8 @@ describe("/sandbox mount and unmount", () => {
     await expect(read?.execute("call", { path: "file.txt" }, undefined, undefined, harness.context)).rejects.toThrow(/sandbox/i);
 
     failRun = false;
-    const prompt = await harness.handlers.get("before_agent_start")?.({ systemPrompt: "Current working directory: /x" }, harness.context);
-    expect(prompt.systemPrompt).not.toContain("Extra mount");
+    const prompt = await renderPrompt(harness);
+    expect(prompt).not.toContain("Extra mount");
     expect(harness.statuses.at(-1)).toContain("/workspace");
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${workspaceDir},target=/workspace`);
     expect(runCalls().at(-1)?.join(" ")).not.toContain(vendorDir);
@@ -325,10 +354,8 @@ describe("/sandbox mount path stability", () => {
     expect(afterUnmount).toContain(`source=${second},target=/mnt/data-2`);
     expect(afterUnmount).not.toContain("target=/mnt/data,");
 
-    const prompt = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}`,
-    }, harness.context);
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    const prompt = await renderPrompt(harness);
+    expect(prompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
 
     await runCommand(harness, "reset");
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${second},target=/mnt/data-2`);
@@ -360,22 +387,19 @@ describe("/sandbox during an active turn", () => {
 
     expect(cliCalls().slice(before)).toEqual([]);
     expect(harness.statuses.at(-1)).toBe(beforeStatus);
-    const prompt = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}`,
-    }, harness.context);
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data (ro) -> ${first}`);
-    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    const prompt = await renderPrompt(harness);
+    expect(prompt).toContain(`Extra mount: /mnt/data (ro) -> ${first}`);
+    expect(prompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
 
     harness.setIdle(true);
     await runCommand(harness, "unmount /mnt/data");
     await runCommand(harness, `mount ${third}:rw`);
     expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
     expect(runCalls().at(-1)?.join(" ")).toContain(`source=${third},target=/mnt/data `);
-    const refreshed = await harness.handlers.get("before_agent_start")?.({
-      systemPrompt: `Current working directory: ${workspaceDir}`,
-    }, harness.context);
-    expect(refreshed.systemPrompt).toContain(`Extra mount: /mnt/data (rw) -> ${third}`);
-    expect(refreshed.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+    const refreshed = await renderPrompt(harness);
+    expect(refreshed).not.toContain(first);
+    expect(refreshed).toContain(`Extra mount: /mnt/data (rw) -> ${third}`);
+    expect(refreshed).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
   });
 });
 

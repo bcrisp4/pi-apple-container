@@ -231,7 +231,7 @@ Extra mount specs use `<host-path>[:ro|:rw]`, expand leading `~`, resolve relati
 
 ### CON-05: System prompt accuracy
 
-In `before_agent_start`, the extension rewrites the working directory line to `/workspace`. It also lists every active extra mount with its guest path, mode (`ro` or `rw`), and canonical host path. The prompt stays accurate after mid-session `/sandbox mount` and `/sandbox unmount` calls.
+In `before_agent_start`, the extension sets Pi's working directory section to `/workspace` and explains which tools run in the Linux VM, which files persist and how the macOS host shares the project. It also lists every active extra mount with its guest path, mode (`ro` or `rw`), and canonical host path. The prompt stays accurate after mid-session `/sandbox mount` and `/sandbox unmount` calls.
 
 ### CON-06: Custom image portability
 
