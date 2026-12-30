@@ -7,6 +7,7 @@ import {
   canonicalHostDir,
   createMountTable,
   resolveHostPath,
+  type CanonicalHostDir,
   type MountInput,
   type MountSpec,
   type MountTable,
@@ -36,24 +37,40 @@ function assertMountAllowed(canonical: string, homeDir: string): void {
   if (forbidden.has(canonical)) throw new Error(`Refusing to mount sensitive host path: ${canonical}`);
 }
 
+export async function canonicalMountDirectory(input: string, homeDir: string): Promise<CanonicalHostDir> {
+  const canonical = await canonicalDirectory(input);
+  const canonicalHome = await realpath(homeDir).catch(() => homeDir);
+  assertMountAllowed(canonical, canonicalHome);
+  return canonicalHostDir(canonical);
+}
+
+/**
+ * Validate every mount spec before returning a new table, so a single bad spec
+ * leaves the caller's committed list untouched (CON-03).
+ */
+export async function validateMountTable(
+  localCwd: string,
+  extraSpecs: readonly MountSpec[],
+  homeDir: string,
+): Promise<MountTable> {
+  const workspaceInput = resolveHostPath(localCwd, localCwd, homeDir);
+  const workspace = await canonicalMountDirectory(workspaceInput, homeDir);
+  const extras: MountInput[] = [];
+  for (const spec of extraSpecs) {
+    const input = resolveHostPath(spec.hostPath, localCwd, homeDir);
+    const canonical = await canonicalMountDirectory(input, homeDir);
+    extras.push({ hostPath: canonical, mode: spec.mode });
+  }
+  return createMountTable(workspace, extras);
+}
+
 /** Host filesystem access is restricted to mount-root validation. */
 export async function validateMounts(
   localCwd: string,
   extraSpecs: readonly MountSpec[],
   homeDir: string,
 ): Promise<MountTable> {
-  const workspaceInput = resolveHostPath(localCwd, localCwd, homeDir);
-  const workspace = await canonicalDirectory(workspaceInput);
-  const canonicalHome = await realpath(homeDir).catch(() => homeDir);
-  assertMountAllowed(workspace, canonicalHome);
-  const extras: MountInput[] = [];
-  for (const spec of extraSpecs) {
-    const input = resolveHostPath(spec.hostPath, localCwd, homeDir);
-    const canonical = await canonicalDirectory(input);
-    assertMountAllowed(canonical, canonicalHome);
-    extras.push({ hostPath: canonicalHostDir(canonical), mode: spec.mode });
-  }
-  return createMountTable(canonicalHostDir(workspace), extras);
+  return validateMountTable(localCwd, extraSpecs, homeDir);
 }
 
 // Do not inherit provider, SSH, Pi session, or other host credentials.

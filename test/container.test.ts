@@ -1,12 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 import { SandboxManager, buildExecArgs, buildRunArgs, type ContainerPort, type ContainerResult } from "../src/container.ts";
-import { guestPath, type Mount } from "../src/mounts.ts";
+import { guestPath, type CanonicalHostDir, type Mount } from "../src/mounts.ts";
 
 const workspace: Mount = {
   hostPath: "/work" as Mount["hostPath"],
   guestPath: guestPath("/workspace"),
   mode: "rw",
 };
+
+const extra: Mount = {
+  hostPath: "/extra" as CanonicalHostDir,
+  guestPath: guestPath("/mnt/extra"),
+  mode: "ro",
+};
+
+function mountArgs(argv: readonly string[]): string[] {
+  return argv.filter((arg) => arg.startsWith("type=bind,source="));
+}
+
+function managerOptions(port: ContainerPort, mounts: readonly Mount[] = [workspace]) {
+  return { name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts, port };
+}
 
 function result(exitCode = 0): ContainerResult {
   return { exitCode, stdout: new Uint8Array(), stderr: new Uint8Array() };
@@ -128,5 +142,87 @@ describe("SandboxManager", () => {
     const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
     await expect(manager.exec(["/bin/true"])).rejects.toThrow(/container unavailable|sandbox/i);
     expect(calls.filter((args) => args[0] === "exec")).toHaveLength(0);
+  });
+});
+
+describe("SandboxManager recreation", () => {
+  it("replaces the container with the proposed mounts and commits them on success", async () => {
+    const { port, calls } = fakePort();
+    const states: string[] = [];
+    const manager = new SandboxManager({ ...managerOptions(port), onStateChange: (state) => states.push(state) });
+    await manager.ensureRunning();
+
+    await manager.recreate([workspace, extra]);
+
+    expect(manager.getState()).toBe("RUNNING");
+    expect(manager.getMounts()).toEqual([workspace, extra]);
+    expect(calls.filter((args) => args[0] === "rm")).toHaveLength(1);
+    expect(calls.filter((args) => args[0] === "run")).toHaveLength(2);
+    expect(mountArgs(calls[2] ?? [])).toEqual([
+      "type=bind,source=/work,target=/workspace",
+      "type=bind,source=/extra,target=/mnt/extra,readonly",
+    ]);
+    expect(states).toEqual(["STARTING", "RUNNING", "STOPPING", "IDLE", "STARTING", "RUNNING"]);
+  });
+
+  it("reverts to the previous mounts when replacement startup fails", async () => {
+    let fail = false;
+    const { port, calls } = fakePort(async (argv) => (fail && argv[0] === "run" ? result(1) : result()));
+    const manager = new SandboxManager(managerOptions(port, [workspace, extra]));
+    await manager.ensureRunning();
+
+    fail = true;
+    await expect(manager.recreate([workspace])).rejects.toThrow(/sandbox/i);
+    expect(manager.getState()).toBe("IDLE");
+    expect(manager.getMounts()).toEqual([workspace, extra]);
+
+    fail = false;
+    await manager.ensureRunning();
+    const lastRun = calls.filter((args) => args[0] === "run").at(-1) ?? [];
+    expect(mountArgs(lastRun)).toEqual([
+      "type=bind,source=/work,target=/workspace",
+      "type=bind,source=/extra,target=/mnt/extra,readonly",
+    ]);
+  });
+
+  it("rejects recreation while a start is in flight", async () => {
+    const { port } = fakePort();
+    const manager = new SandboxManager(managerOptions(port));
+    const starting = manager.ensureRunning();
+    await expect(manager.recreate([workspace, extra])).rejects.toThrow(/starting/i);
+    await starting;
+    expect(manager.getMounts()).toEqual([workspace]);
+  });
+
+  it("shuts down an idle manager without deleting anything twice", async () => {
+    const { port, calls } = fakePort();
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.shutdown();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("does not start a replacement when the old container cannot be deleted", async () => {
+    const { port, calls } = fakePort(async (argv) =>
+      argv[0] === "rm" ? { ...result(1), stderr: new TextEncoder().encode("device busy") } : result());
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+    await expect(manager.recreate([workspace, extra])).rejects.toThrow(/recreation failed/i);
+    // Cleanup could not confirm deletion, so the manager stays STOPPING and tools fail closed.
+    expect(manager.getState()).toBe("STOPPING");
+    expect(manager.getMounts()).toEqual([workspace]);
+    expect(calls.filter((args) => args[0] === "run")).toHaveLength(1);
+    await expect(manager.exec(["/bin/true"])).rejects.toThrow(/unavailable/i);
+  });
+
+  it("returns to IDLE when the old container is already gone", async () => {
+    const { port, calls } = fakePort(async (argv) => {
+      if (argv[0] === "rm") return { ...result(1), stderr: new TextEncoder().encode('notFound: "container not found"') };
+      return result();
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+    await manager.recreate([workspace, extra]);
+    expect(manager.getState()).toBe("RUNNING");
+    expect(calls.filter((args) => args[0] === "run")).toHaveLength(2);
   });
 });

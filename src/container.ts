@@ -127,14 +127,34 @@ export class SandboxManager {
   private state: SandboxState = "IDLE";
   private starting: Promise<string> | undefined;
   private stopping: Promise<void> | undefined;
+  private mounts: readonly Mount[];
 
   constructor(options: SandboxManagerOptions) {
     this.options = options;
     this.name = options.name;
+    this.mounts = options.mounts;
   }
 
   getState(): SandboxState {
     return this.state;
+  }
+
+  /** The committed mount list; changes only after a replacement container reaches RUNNING. */
+  getMounts(): readonly Mount[] {
+    return this.mounts;
+  }
+
+  /** Inspector state for `/sandbox status`; returns undefined when the CLI cannot report one. */
+  async inspectState(): Promise<string | undefined> {
+    try {
+      const result = await this.options.port.run(["inspect", this.name], { captureOutput: true });
+      if (result.exitCode !== 0) return undefined;
+      const inspected = JSON.parse(new TextDecoder().decode(result.stdout)) as Array<{ status?: { state?: string } }>;
+      const state = inspected[0]?.status?.state;
+      return typeof state === "string" ? state : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private transition(state: SandboxState): void {
@@ -155,10 +175,11 @@ export class SandboxManager {
     return starting;
   }
 
-  private async start(): Promise<string> {
+  private async start(proposedMounts: readonly Mount[] = this.mounts): Promise<string> {
     try {
-      const result = await this.options.port.run(buildRunArgs(this.options));
+      const result = await this.options.port.run(buildRunArgs({ ...this.options, mounts: proposedMounts }));
       if (result.exitCode !== 0) throw resultError(result, "startup");
+      this.mounts = proposedMounts;
       this.transition("RUNNING");
       return this.name;
     } catch (error) {
@@ -174,6 +195,42 @@ export class SandboxManager {
       throw new Error(`${message}${hint}`, { cause: error });
     } finally {
       this.starting = undefined;
+    }
+  }
+
+  /**
+   * Delete the current container and start a replacement with the proposed mounts.
+   * Conforms to CON-04: mounts commit only once the replacement reaches RUNNING.
+   */
+  async recreate(mounts: readonly Mount[]): Promise<string> {
+    if (this.state === "STARTING" || this.state === "STOPPING") {
+      throw new Error(`Cannot recreate sandbox while it is ${this.state.toLowerCase()}`);
+    }
+    const wasRunning = this.state === "RUNNING";
+    if (wasRunning) {
+      this.transition("STOPPING");
+      try {
+        await this.removeContainer();
+      } catch (error) {
+        if (await this.cleanupAfterFailure()) this.transition("IDLE");
+        throw error;
+      }
+      this.transition("IDLE");
+    }
+    this.transition("STARTING");
+    this.starting = this.start(mounts);
+    return this.starting;
+  }
+
+  private async removeContainer(): Promise<void> {
+    let result: ContainerResult;
+    try {
+      result = await this.options.port.run(["rm", "-f", this.name]);
+    } catch (error) {
+      throw new Error(`Sandbox recreation failed: ${errorMessage(error)}`, { cause: error });
+    }
+    if (result.exitCode !== 0 && !isNotFoundResult(result)) {
+      throw new Error(`Sandbox recreation failed: ${resultError(result, "recreate").message}`);
     }
   }
 

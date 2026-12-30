@@ -4,13 +4,14 @@ import type {
   BashOperations,
   EditOperations,
   ExtensionAPI,
+  ExtensionCommandContext,
   ExtensionContext,
   ReadOperations,
   WriteOperations,
 } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_LOCAL_IMAGE, SandboxManager, type SandboxState } from "./container.ts";
-import { ContainerCliPort, validateMounts } from "./io.ts";
-import { parseMountSpecs, type MountSpec, type MountTable } from "./mounts.ts";
+import { ContainerCliPort, validateMountTable } from "./io.ts";
+import { parseMountSpec, parseMountSpecs, resolveHostPath, type MountSpec, type MountTable } from "./mounts.ts";
 import { createGuestOperations, type GuestOperations } from "./operations.ts";
 import {
   createSandboxBashDefinition,
@@ -32,6 +33,9 @@ const DEFAULT_CONFIG: SandboxConfig = {
   memory: "4g",
   mount: undefined,
 };
+
+const USAGE = "Usage: /sandbox status | mount <host-path>[:ro|:rw] | unmount <host-or-guest-path> | reset";
+const RESET_NOTICE = "Container-local state outside mounted directories has been reset.";
 
 export default function (pi: ExtensionAPI) {
   pi.registerFlag("sandbox-image", {
@@ -58,9 +62,12 @@ export default function (pi: ExtensionAPI) {
   let configurationError: unknown = undefined;
   let currentContext: ExtensionContext | undefined;
   let manager: SandboxManager | undefined;
+  // The committed mount table; replaced only once the manager commits a recreation.
   let table: MountTable | undefined;
+  let tableSpecs: readonly MountSpec[] = [];
   let operations: GuestOperations | undefined;
   let initializing: Promise<GuestOperations> | undefined;
+  let commandQueue: Promise<void> = Promise.resolve();
 
   function flag(piApi: ExtensionAPI, name: string, fallback: string): string {
     const value = piApi.getFlag(name);
@@ -111,7 +118,7 @@ export default function (pi: ExtensionAPI) {
       const localCwd = process.cwd();
       const homeDir = homedir();
       const specs: MountSpec[] = parseMountSpecs(config.mount, localCwd, homeDir);
-      const mounts = await validateMounts(localCwd, specs, homeDir);
+      const mounts = await validateMountTable(localCwd, specs, homeDir);
       if (configurationError !== undefined) throw configurationError;
       const port = new ContainerCliPort();
       let sandbox: SandboxManager;
@@ -122,11 +129,23 @@ export default function (pi: ExtensionAPI) {
         memory: config.memory,
         mounts: mounts.all,
         port,
-        onStateChange: (state) => updateStatus(state, sandbox, mounts),
+        onStateChange: (state) => updateStatus(state, sandbox, table),
       });
-      const guestOperations = createGuestOperations(sandbox, mounts, { createId: randomUUID });
+      const guestOperations = createGuestOperations(sandbox, () => {
+        if (!table) throw new Error("Sandbox mounts are not initialized");
+        return table;
+      }, {
+        createId: randomUUID,
+        // The probe runs only against an already-running container so a stale mount list never starts one.
+        probeShell: (args) => {
+          const state = sandbox.getState();
+          if (state !== "RUNNING") return Promise.reject(new Error(`Sandbox is ${state}; tool execution is unavailable`));
+          return sandbox.exec(args);
+        },
+      });
       manager = sandbox;
       table = mounts;
+      tableSpecs = specs;
       operations = guestOperations;
       updateStatus(sandbox.getState(), sandbox, mounts);
       return guestOperations;
@@ -134,6 +153,7 @@ export default function (pi: ExtensionAPI) {
       initializing = undefined;
       manager = undefined;
       table = undefined;
+      tableSpecs = [];
       operations = undefined;
       throw error;
     });
@@ -196,6 +216,7 @@ export default function (pi: ExtensionAPI) {
     const activeManager = manager;
     manager = undefined;
     table = undefined;
+    tableSpecs = [];
     operations = undefined;
     initializing = undefined;
     try {
@@ -230,5 +251,127 @@ export default function (pi: ExtensionAPI) {
       ? event.systemPrompt.replace(localLine, guestLines.join("\n"))
       : `${event.systemPrompt}\n\n${guestLines.join("\n")}`;
     return { systemPrompt };
+  });
+
+  function notify(context: ExtensionContext, message: string, type: "info" | "warning" | "error" = "info"): void {
+    if (context.hasUI) context.ui.notify(message, type);
+  }
+
+  function assertSessionReady(): { sandbox: SandboxManager; mounts: MountTable; localCwd: string } {
+    if (configurationError !== undefined) throw configurationError;
+    if (!manager || !table) throw new Error("Sandbox session is not active");
+    return { sandbox: manager, mounts: table, localCwd: process.cwd() };
+  }
+
+  async function describeStatus(): Promise<string> {
+    const { sandbox, mounts } = assertSessionReady();
+    const state = await sandbox.inspectState() ?? sandbox.getState();
+    const lines = [
+      `Container: ${sandbox.name}`,
+      `State: ${state}`,
+      `Image: ${config.image}`,
+      `CPUs: ${config.cpus}`,
+      `Memory: ${config.memory}`,
+      "Mounts:",
+      `  ${mounts.workspace.hostPath} -> ${mounts.workspace.guestPath} (rw)`,
+      ...mounts.extras.map((mount) => `  ${mount.hostPath} -> ${mount.guestPath} (${mount.mode})`),
+    ];
+    return lines.join("\n");
+  }
+
+  // Commit a recreated sandbox and its mount table together, then refresh the UI (CON-04).
+  async function recreateWith(context: ExtensionContext, nextSpecs: readonly MountSpec[], nextTable: MountTable, success: string): Promise<void> {
+    const { sandbox } = assertSessionReady();
+    await sandbox.recreate(nextTable.all);
+    table = nextTable;
+    tableSpecs = nextSpecs;
+    currentContext = context;
+    updateStatus(sandbox.getState(), sandbox, nextTable);
+    notify(context, `${success} ${RESET_NOTICE}`);
+  }
+
+  async function handleMount(context: ExtensionContext, argument: string): Promise<void> {
+    const active = assertSessionReady();
+    if (!argument) {
+      notify(context, "Usage: /sandbox mount <host-path>[:ro|:rw]", "error");
+      return;
+    }
+    const addition = parseMountSpec(argument, active.localCwd, homedir());
+    if (addition.mode !== "ro" && addition.mode !== "rw") throw new Error(`Invalid mount mode "${String(addition.mode)}" in ${argument}`);
+    const nextSpecs = [...tableSpecs, addition];
+    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir());
+    const added = nextTable.extras.at(-1);
+    if (!added) throw new Error("Sandbox mount list is inconsistent");
+    await recreateWith(context, nextSpecs, nextTable, `Mounted ${added.hostPath} at ${added.guestPath} (${added.mode}).`);
+  }
+
+  async function handleUnmount(context: ExtensionContext, argument: string): Promise<void> {
+    const active = assertSessionReady();
+    if (!argument) {
+      notify(context, "Usage: /sandbox unmount <host-or-guest-path>", "error");
+      return;
+    }
+    const input = argument.trim();
+    let index = active.mounts.extras.findIndex((mount) => mount.guestPath === input || mount.hostPath === input);
+    if (index === -1) {
+      const resolved = resolveHostPath(input, active.localCwd, homedir());
+      index = active.mounts.extras.findIndex((mount) => mount.hostPath === resolved);
+    }
+    if (index === -1) {
+      throw new Error(`No extra mount matches ${input}`);
+    }
+    const removed = active.mounts.extras[index];
+    if (!removed) throw new Error(`No extra mount matches ${input}`);
+    const nextSpecs = tableSpecs.filter((_spec, specIndex) => specIndex !== index);
+    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir());
+    await recreateWith(context, nextSpecs, nextTable, `Unmounted ${removed.guestPath} (${removed.hostPath}).`);
+  }
+
+  async function handleReset(context: ExtensionContext): Promise<void> {
+    const active = assertSessionReady();
+    const nextTable = await validateMountTable(active.localCwd, tableSpecs, homedir());
+    await recreateWith(context, tableSpecs, nextTable, "Sandbox reset.");
+  }
+
+  pi.registerCommand("sandbox", {
+    description: "Manage the sandbox: status, mount, unmount, reset",
+    getArgumentCompletions: (prefix) => {
+      const subcommands = ["status", "mount", "unmount", "reset"];
+      const matches = subcommands.filter((name) => name.startsWith(prefix.trim()));
+      return matches.length > 0 ? matches.map((value) => ({ value, label: value })) : null;
+    },
+    handler: async (args, context) => {
+      const task = commandQueue.then(async () => {
+        const [subcommand = "", ...rest] = args.trim().split(/\s+/);
+        const argument = rest.join(" ").trim();
+        currentContext = context;
+        try {
+          switch (subcommand) {
+            case "status":
+              notify(context, await describeStatus());
+              return;
+            case "mount":
+              await handleMount(context, argument);
+              return;
+            case "unmount":
+              await handleUnmount(context, argument);
+              return;
+            case "reset":
+              await handleReset(context);
+              return;
+            case "":
+              notify(context, USAGE, "warning");
+              return;
+            default:
+              notify(context, `Unknown subcommand "${subcommand}". ${USAGE}`, "error");
+              return;
+          }
+        } catch (error) {
+          notify(context, error instanceof Error ? error.message : String(error), "error");
+        }
+      });
+      commandQueue = task.catch(() => undefined);
+      await task;
+    },
   });
 }

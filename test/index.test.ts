@@ -26,6 +26,7 @@ describe("extension configuration", () => {
       registerTool: (tool: Tool) => {
         tools.set(tool.name, tool);
       },
+      registerCommand: () => undefined,
       on: (event: string, handler: Handler) => {
         handlers.set(event, handler);
         return () => undefined;
