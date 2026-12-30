@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkHostLookups } from "./renderer-check.ts";
 import { createHarness, fixtureCalls, runCommand } from "./harness.ts";
 import type { ContainerResult } from "../src/container.ts";
 
@@ -50,6 +51,18 @@ afterAll(() => {
   fs.rmSync(mountRoot, { recursive: true, force: true });
 });
 
+it("executes and renders completed tool calls without host file lookups", async () => {
+  io.run.mockImplementation(async (argv: readonly string[]) => {
+    if (argv[0] === "exec" && argv.includes("cat")) {
+      return { ...ok(), stdout: Buffer.from("original") };
+    }
+    return ok();
+  });
+  const pi = createHarness();
+  await pi.handlers.get("session_start")!({}, pi.context);
+  await checkHostLookups(pi);
+});
+
 describe("/sandbox status", () => {
   it("reports the container, inspector state, limits, and canonical hosts for all mounts", async () => {
     let state = "running";
@@ -65,7 +78,7 @@ describe("/sandbox status", () => {
     await runCommand(harness, "status");
     const report = harness.notifications.at(-1)?.message ?? "";
     expect(report).toContain("State: running");
-    expect(report).toContain("Image: pi-sandbox:latest");
+    expect(report).toContain("Image: ghcr.io/bcrisp4/pi-apple-container:latest");
     expect(report).toContain("CPUs: 4");
     expect(report).toContain("Memory: 4g");
     expect(report).toContain(`${workspaceDir} -> /workspace (rw)`);

@@ -50,12 +50,12 @@ The v1 design excludes these items on purpose:
 
 ## Interfaces
 
-### Activation during development
+### Installation and activation
 
-During development, the user loads the extension explicitly with `-e` so regular Pi sessions stay unaffected:
+Install the extension once. Pi loads it automatically in subsequent sessions.
 
 ```bash
-pi -e ~/src/pi-apple-container
+pi install git:github.com/bcrisp4/pi-apple-container
 ```
 
 When Pi loads the extension, the extension activates sandbox mode and displays a footer status:
@@ -68,7 +68,7 @@ Sandbox: pi-sandbox-a1b2c3 (/workspace, 1 extra mount)
 
 The extension registers four CLI flags:
 
-- `--sandbox-image <ref>`: Container image reference. Default: `pi-sandbox:latest`.
+- `--sandbox-image <ref>`: Container image reference. Default: `ghcr.io/bcrisp4/pi-apple-container:latest`.
 - `--sandbox-mount <spec>`: Comma-separated extra host directories in `<host-path>[:ro|:rw]` format. Mode defaults to `ro`.
 - `--sandbox-cpus <count>`: CPU count for the sandbox VM. Default: `4`.
 - `--sandbox-memory <size>`: RAM limit for the sandbox VM. Default: `4g`.
@@ -76,9 +76,8 @@ The extension registers four CLI flags:
 Example launch:
 
 ```bash
-pi -e ~/src/pi-apple-container \
-  --sandbox-image pi-sandbox:latest \
-  --sandbox-mount ~/vendor/apple-container,~/tmp/scratch:rw \
+pi \
+  --sandbox-mount "$HOME/vendor/apple-container,$HOME/tmp/scratch:rw" \
   --sandbox-cpus 4 \
   --sandbox-memory 4g
 ```

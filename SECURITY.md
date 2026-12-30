@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Do not open a public issue for a vulnerability. Use [private vulnerability reporting](https://github.com/bcrisp4/pi-apple-container/security/advisories/new) on GitHub.
+To keep details confidential while a fix is in progress, use [private vulnerability reporting](https://github.com/bcrisp4/pi-apple-container/security/advisories/new) on GitHub.
 
 Include the version, reproduction steps, and security impact. You will receive a reply within 7 days.
 

@@ -9,7 +9,7 @@ import type {
   ReadOperations,
   WriteOperations,
 } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_LOCAL_IMAGE, SandboxManager, type SandboxState } from "./container.ts";
+import { SandboxManager, type SandboxState } from "./container.ts";
 import { ContainerCliPort, validateMountTable } from "./io.ts";
 import { parseMountSpec, parseMountSpecs, resolveHostPath, type MountSpec, type MountTable } from "./mounts.ts";
 import { createGuestOperations, type GuestOperations } from "./operations.ts";
@@ -28,7 +28,7 @@ interface SandboxConfig {
 }
 
 const DEFAULT_CONFIG: SandboxConfig = {
-  image: DEFAULT_LOCAL_IMAGE,
+  image: "ghcr.io/bcrisp4/pi-apple-container:latest",
   cpus: 4,
   memory: "4g",
   mount: undefined,
