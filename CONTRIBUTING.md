@@ -5,7 +5,7 @@
 1. Use an Apple silicon Mac on macOS 26 or later.
 2. Install [Apple Container](https://github.com/apple/container) and start the service with `container system start`.
 3. Install [Pi](https://github.com/earendil-works/pi), Node.js 22 or later, and [just](https://github.com/casey/just).
-4. Install `shellcheck` and [uv](https://docs.astral.sh/uv/) to run workflow and script checks locally.
+4. Install [`hadolint`](https://github.com/hadolint/hadolint), `shellcheck`, and [uv](https://docs.astral.sh/uv/) to run workflow, script, and Dockerfile checks locally.
 5. Build the default sandbox image with `just build-image`.
 
 ## Project layout
@@ -19,7 +19,7 @@
 | `scripts/setup-github.sh` | Idempotent GitHub repository settings and ruleset script. |
 | `src/` | Pi TypeScript extension modules. |
 | `justfile` | Local lint, typecheck, and test tasks. |
-| `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image, built with `just build-image` and published to `ghcr.io/bcrisp4/pi-apple-container` on `main` and `v*` tags. |
+| `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image, built with `just build-image`, rebuilt daily and scanned for fixable HIGH/CRITICAL OS CVEs with Trivy, and published to `ghcr.io/bcrisp4/pi-apple-container` on `main` and `v*` tags. |
 
 ## Develop safely
 
@@ -48,6 +48,7 @@ Work in a feature branch and Git worktree under `.agents/worktrees/<task>/`. Dir
 Run all checks that apply before you open a pull request. CI runs the same checks.
 
 ```bash
+hadolint Dockerfile
 shellcheck scripts/*.sh
 uvx zizmor .github/workflows
 uvx --from actionlint-py actionlint
