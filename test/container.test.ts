@@ -287,6 +287,68 @@ describe("SandboxManager recreation", () => {
     expect(manager.getMounts()).toEqual([workspace]);
   });
 
+  it("rejects tool entry while a replacement is starting instead of starting a second container", async () => {
+    let releaseReplacement: ((value: ContainerResult) => void) | undefined;
+    let runs = 0;
+    const { port, calls } = fakePort((argv) => {
+      if (argv[0] === "run" && ++runs === 2) {
+        return new Promise<ContainerResult>((resolve) => {
+          releaseReplacement = resolve;
+        });
+      }
+      return Promise.resolve(result());
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+
+    const recreation = manager.recreate([workspace, extra]);
+    await waitFor(() => releaseReplacement !== undefined);
+    await expect(manager.ensureRunning()).rejects.toThrow(/recreated/i);
+    await expect(manager.exec(["/bin/true"])).rejects.toThrow(/recreated/i);
+    expect(calls.filter((args) => args[0] === "run")).toHaveLength(2);
+    expect(calls.filter((args) => args[0] === "rm")).toHaveLength(1);
+
+    releaseReplacement?.(result());
+    await recreation;
+    expect(manager.getState()).toBe("RUNNING");
+    expect(manager.getMounts()).toEqual([workspace, extra]);
+  });
+
+  it("keeps shutdown retryable when removing a cancelled replacement fails", async () => {
+    let releaseReplacement: ((value: ContainerResult) => void) | undefined;
+    let runs = 0;
+    let failCleanup = false;
+    const { port, calls } = fakePort((argv) => {
+      if (argv[0] === "run" && ++runs === 2) {
+        return new Promise<ContainerResult>((resolve) => {
+          releaseReplacement = resolve;
+        });
+      }
+      if (argv[0] === "rm" && failCleanup) {
+        failCleanup = false;
+        return Promise.resolve({ ...result(1), stderr: new TextEncoder().encode("device busy") });
+      }
+      return Promise.resolve(result());
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await manager.ensureRunning();
+
+    const recreation = manager.recreate([workspace, extra]);
+    await waitFor(() => releaseReplacement !== undefined);
+    const stopping = manager.shutdown();
+    failCleanup = true;
+    releaseReplacement?.(result());
+
+    await expect(recreation).rejects.toThrow(/shutdown/i);
+    await expect(stopping).rejects.toThrow(/shutdown failed/i);
+    expect(manager.getState()).toBe("STOPPING");
+    expect(manager.getMounts()).toEqual([workspace]);
+
+    await manager.shutdown();
+    expect(manager.getState()).toBe("IDLE");
+    expect(calls.filter((args) => args[0] === "rm")).toHaveLength(3);
+  });
+
   it("rejects an invalid proposed mount without any CLI call", async () => {
     const { port, calls } = fakePort();
     const manager = new SandboxManager(managerOptions(port));

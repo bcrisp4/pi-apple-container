@@ -175,8 +175,16 @@ export class SandboxManager {
   }
 
   ensureRunning(): Promise<string> {
+    // Tool paths are translated before exec, so a tool call must not enter until recreation commits.
+    if (this.recreating) {
+      return Promise.reject(new Error("Sandbox is being recreated; tool execution is unavailable until it finishes"));
+    }
     if (this.state === "RUNNING") return Promise.resolve(this.name);
-    if (this.state === "STARTING" && this.starting) return this.starting;
+    if (this.state === "STARTING") {
+      return this.starting
+        ? this.starting
+        : Promise.reject(new Error("Sandbox is starting; tool execution is unavailable"));
+    }
     if (this.state === "STOPPING") {
       return Promise.reject(new Error("Sandbox is stopping; tool execution is unavailable"));
     }
@@ -254,10 +262,10 @@ export class SandboxManager {
       try {
         const name = await this.start(mounts);
         if (this.recreationCancelled) {
-          // Shutdown arrived during startup: undo the commit and remove the replacement.
+          // Shutdown arrived during startup: undo the commit and hand the replacement
+          // to shutdown's STOPPING cleanup so an unconfirmed removal stays retryable (INV-08).
           this.mounts = previousMounts;
-          await this.cleanupAfterFailure();
-          this.transition("IDLE");
+          if (this.state === "RUNNING") this.transition("STOPPING");
           throw this.recreationRejection();
         }
         return name;

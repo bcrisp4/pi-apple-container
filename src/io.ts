@@ -8,6 +8,7 @@ import {
   createMountTable,
   resolveHostPath,
   type CanonicalHostDir,
+  type Mount,
   type MountInput,
   type MountSpec,
   type MountTable,
@@ -47,28 +48,31 @@ export async function canonicalMountDirectory(input: string, homeDir: string): P
 /**
  * Validate every mount spec before returning a new table, so a single bad spec
  * leaves the caller's committed list untouched (CON-03).
- * `retained` lists committed canonical host paths that must still resolve to the
- * same target, so an alias retargeted mid-session cannot silently move a mount.
+ * `retained` holds committed extra mounts: each retained entry must still
+ * resolve to the same canonical target, and keeps its existing guest path so
+ * surviving mounts never move when another mount is added or removed.
  */
 export async function validateMountTable(
   localCwd: string,
   extraSpecs: readonly MountSpec[],
   homeDir: string,
-  retained: readonly string[] = [],
+  retained: readonly Mount[] = [],
 ): Promise<MountTable> {
   const workspaceInput = resolveHostPath(localCwd, localCwd, homeDir);
   const workspace = await canonicalMountDirectory(workspaceInput, homeDir);
   const extras: MountInput[] = [];
-  const canonicalPaths: string[] = [];
-  for (const spec of extraSpecs) {
+  for (const [index, spec] of extraSpecs.entries()) {
     const input = resolveHostPath(spec.hostPath, localCwd, homeDir);
     const canonical = await canonicalMountDirectory(input, homeDir);
-    const expected = retained[extras.length];
-    if (expected !== undefined && expected !== canonical) {
-      throw new Error(`Mount source changed since it was mounted: ${spec.hostPath} now resolves to ${canonical}, previously ${expected}`);
+    const previous = retained[index];
+    if (previous !== undefined) {
+      if (previous.hostPath !== canonical) {
+        throw new Error(`Mount source changed since it was mounted: ${spec.hostPath} now resolves to ${canonical}, previously ${previous.hostPath}`);
+      }
+      extras.push({ hostPath: canonical, mode: spec.mode, guestPath: previous.guestPath });
+    } else {
+      extras.push({ hostPath: canonical, mode: spec.mode });
     }
-    canonicalPaths.push(canonical);
-    extras.push({ hostPath: canonical, mode: spec.mode });
   }
   return createMountTable(workspace, extras);
 }

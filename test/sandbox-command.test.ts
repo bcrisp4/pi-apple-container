@@ -326,6 +326,32 @@ describe("/sandbox path whitespace", () => {
   });
 });
 
+describe("/sandbox mount path stability", () => {
+  it("keeps surviving guest paths when another mount is removed and on reset", async () => {
+    const first = path.join(mountRoot, "stable-a", "data");
+    const second = path.join(mountRoot, "stable-b", "data");
+    fs.mkdirSync(first, { recursive: true });
+    fs.mkdirSync(second, { recursive: true });
+    const harness = createHarness({ "sandbox-mount": `${first},${second}` });
+    await harness.handlers.get("session_start")?.({}, harness.context);
+    expect(runCalls()[0]?.join(" ")).toContain(`source=${second},target=/mnt/data-2`);
+
+    await runCommand(harness, "unmount /mnt/data");
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "info" });
+    const afterUnmount = runCalls().at(-1)?.join(" ") ?? "";
+    expect(afterUnmount).toContain(`source=${second},target=/mnt/data-2`);
+    expect(afterUnmount).not.toContain("target=/mnt/data,");
+
+    const prompt = await harness.handlers.get("before_agent_start")?.({
+      systemPrompt: `Current working directory: ${workspaceDir}`,
+    }, harness.context);
+    expect(prompt.systemPrompt).toContain(`Extra mount: /mnt/data-2 (ro) -> ${second}`);
+
+    await runCommand(harness, "reset");
+    expect(runCalls().at(-1)?.join(" ")).toContain(`source=${second},target=/mnt/data-2`);
+  });
+});
+
 describe("/sandbox during tool calls", () => {
   it("refuses recreation while a write is in flight and keeps the write on its original mount", async () => {
     const one = path.join(mountRoot, "one");
@@ -356,6 +382,32 @@ describe("/sandbox during tool calls", () => {
     const execTexts = cliCalls().filter((argv) => argv[0] === "exec").map((argv) => argv.join(" "));
     expect(execTexts.some((text) => text.endsWith(`/mnt/data/f.txt`))).toBe(true);
     expect(execTexts.some((text) => text.includes("/mnt/data-2/f.txt"))).toBe(false);
+  });
+});
+
+describe("/sandbox during the bash shell probe", () => {
+  it("refuses reset while the initial shell probe is pending", async () => {
+    let releaseProbe: ((value: ContainerResult) => void) | undefined;
+    io.run.mockImplementation((argv: readonly string[]) => {
+      const text = (argv as string[]).join(" ");
+      if ((argv as string[])[0] === "exec" && text.includes("command -v bash")) {
+        return new Promise<ContainerResult>((resolve) => { releaseProbe = resolve; });
+      }
+      return Promise.resolve(ok());
+    });
+    const harness = createHarness();
+    await harness.handlers.get("session_start")?.({}, harness.context);
+    const bash = harness.tools.get("bash");
+    const pending = bash?.execute("call", { command: "true" }, undefined, undefined, harness.context);
+    await vi.waitFor(() => expect(releaseProbe).toBeDefined());
+
+    await runCommand(harness, "reset");
+    expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
+    expect(harness.notifications.at(-1)?.message).toMatch(/in progress/i);
+    expect(cliCalls().filter((argv) => argv[0] === "rm")).toHaveLength(0);
+
+    releaseProbe?.({ ...ok(), stdout: new TextEncoder().encode("/bin/bash\n") });
+    await expect(pending).resolves.toBeTruthy();
   });
 });
 

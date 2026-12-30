@@ -313,8 +313,7 @@ export default function (pi: ExtensionAPI) {
     const addition = parseMountSpec(argument, active.localCwd, homedir());
     if (addition.mode !== "ro" && addition.mode !== "rw") throw new Error(`Invalid mount mode "${String(addition.mode)}" in ${argument}`);
     const nextSpecs = [...tableSpecs, addition];
-    const retained = active.mounts.extras.map((mount) => mount.hostPath);
-    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), retained);
+    const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), active.mounts.extras);
     const added = nextTable.extras.at(-1);
     if (!added) throw new Error("Sandbox mount list is inconsistent");
     await recreateWith(context, nextSpecs, nextTable, `Mounted ${added.hostPath} at ${added.guestPath} (${added.mode}).`);
@@ -341,15 +340,14 @@ export default function (pi: ExtensionAPI) {
     const removed = active.mounts.extras[index];
     if (!removed) throw new Error(`No extra mount matches ${input}`);
     const nextSpecs = tableSpecs.filter((_spec, specIndex) => specIndex !== index);
-    const retained = active.mounts.extras.filter((_mount, mountIndex) => mountIndex !== index).map((mount) => mount.hostPath);
+    const retained = active.mounts.extras.filter((_mount, mountIndex) => mountIndex !== index);
     const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), retained);
     await recreateWith(context, nextSpecs, nextTable, `Unmounted ${removed.guestPath} (${removed.hostPath}).`);
   }
 
   async function handleReset(context: ExtensionContext): Promise<void> {
     const active = assertSessionReady();
-    const retained = active.mounts.extras.map((mount) => mount.hostPath);
-    const nextTable = await validateMountTable(active.localCwd, tableSpecs, homedir(), retained);
+    const nextTable = await validateMountTable(active.localCwd, tableSpecs, homedir(), active.mounts.extras);
     await recreateWith(context, tableSpecs, nextTable, "Sandbox reset.");
   }
 

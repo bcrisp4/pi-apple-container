@@ -178,12 +178,12 @@ function createBashOperations(
       }
       const timeoutMs = timeout === undefined ? undefined : timeout * 1000;
       if (timeoutMs !== undefined && timeoutMs > 2_147_483_647) throw new Error("Invalid timeout: maximum exceeded");
-      const shellPath = await shell();
-      const id = createId();
-      if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid command id");
-      const pgidFile = `/tmp/.pi-exec-${id}.pgid`;
       return inStep(async () => {
-        // Resolve mounts inside the step so the command runs against one committed mount table.
+        // Probe, mount resolution, and cleanup all run inside one step so recreation cannot interleave.
+        const shellPath = await shell();
+        const id = createId();
+        if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid command id");
+        const pgidFile = `/tmp/.pi-exec-${id}.pgid`;
         const plan = planBashCommand(command, cwd, shellPath, pgidFile, mounts());
         let completed = false;
         try {
