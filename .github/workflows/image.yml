@@ -2,9 +2,6 @@ name: Image
 
 on:
   pull_request:
-    paths:
-      - Dockerfile
-      - .github/workflows/image.yml
   push:
     branches: [main]
     tags: ["v*"]
@@ -51,13 +48,19 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
       - id: build
+        name: Build local image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/arm64
           load: true
           pull: true
-          tags: pi-sandbox:scan
+          # Scheduled rebuilds bypass the layer cache so apt-get update and upgrade see current packages.
+          no-cache: ${{ github.event_name == 'schedule' }}
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            pi-sandbox:scan
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - id: scan
@@ -67,7 +70,7 @@ jobs:
           scan-type: image
           image-ref: pi-sandbox:scan
           scanners: vuln
-          # Ubuntu OS packages are patchable with apt-get upgrade during scheduled rebuilds.
+          # Gate on fixable OS package findings, which apt-get upgrade can patch on rebuild.
           vuln-type: os
           severity: HIGH,CRITICAL
           ignore-unfixed: true
@@ -81,9 +84,10 @@ jobs:
           scan-type: image
           image-ref: pi-sandbox:scan
           scanners: vuln
-          vuln-type: os
+          # Report all HIGH/CRITICAL package findings on main, including unfixed and language findings.
+          vuln-type: os,library
           severity: HIGH,CRITICAL
-          ignore-unfixed: true
+          ignore-unfixed: false
           exit-code: "0"
           format: sarif
           output: trivy-results.sarif
@@ -95,15 +99,14 @@ jobs:
         with:
           sarif_file: trivy-results.sarif
           category: trivy-image
-      - name: Publish image
+      - name: Push scanned image
         if: success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/arm64
-          push: true
-          pull: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          # Push the exact local image tags that Trivy scanned; do not rebuild here.
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              docker push "$tag"
+            fi
+          done <<< "$TAGS"

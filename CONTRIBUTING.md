@@ -71,5 +71,5 @@ Verify changes in a live Pi session with `pi -e <worktree-path>`:
 1. Create a feature branch from `main`.
 2. Commit your changes and push the branch to `origin`.
 3. Open a pull request to `main`.
-4. Confirm `CI OK`, `Dependency review`, and CodeQL checks pass.
+4. Confirm `CI OK`, `Build image`, `Dependency review`, and CodeQL checks pass.
 5. Resolve all review threads and squash merge.

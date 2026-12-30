@@ -86,6 +86,7 @@ put_ruleset main <<'JSON'
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
           { "context": "CI OK" },
+          { "context": "Build image" },
           { "context": "Dependency review" },
           { "context": "Analyze (actions)" },
           { "context": "Analyze (javascript-typescript)" }
