@@ -30,14 +30,6 @@ export interface ContainerPort {
 export interface ExecOptions extends ContainerRunOptions {
   readonly cwd?: GuestPath | string | undefined;
   readonly user?: string | undefined;
-  /** Token from beginStep(); exec fails closed if the container generation changed since. */
-  readonly step?: SandboxStep | undefined;
-}
-
-/** Identifies one container generation so in-flight tool calls cannot straddle a recreation. */
-export interface SandboxStep {
-  readonly generation: number;
-  readonly mountTable: readonly Mount[];
 }
 
 export interface RunArgsOptions {
@@ -137,7 +129,6 @@ export class SandboxManager {
   private stopping: Promise<void> | undefined;
   private recreating: Promise<string> | undefined;
   private mounts: readonly Mount[];
-  private generation = 0;
   private activeSteps = 0;
   private recreationCancelled = false;
 
@@ -156,10 +147,9 @@ export class SandboxManager {
     return this.mounts;
   }
 
-  /** Marks the start of a multi-step tool call on the current container generation. */
-  beginStep(): SandboxStep {
+  /** Marks the start of a tool call; recreation is refused until endStep(). */
+  beginStep(): void {
     this.activeSteps++;
-    return { generation: this.generation, mountTable: this.mounts };
   }
 
   endStep(): void {
@@ -202,7 +192,6 @@ export class SandboxManager {
       const result = await this.options.port.run(buildRunArgs({ ...this.options, mounts: proposedMounts }));
       if (result.exitCode !== 0) throw resultError(result, "startup");
       this.mounts = proposedMounts;
-      this.generation++;
       this.transition("RUNNING");
       return this.name;
     } catch (error) {
@@ -241,7 +230,6 @@ export class SandboxManager {
 
     this.recreationCancelled = false;
     const previousMounts = this.mounts;
-    const previousGeneration = this.generation;
     const recreation = (async () => {
       const wasRunning = this.state === "RUNNING";
       if (wasRunning) {
@@ -268,7 +256,6 @@ export class SandboxManager {
         if (this.recreationCancelled) {
           // Shutdown arrived during startup: undo the commit and remove the replacement.
           this.mounts = previousMounts;
-          this.generation = previousGeneration;
           await this.cleanupAfterFailure();
           this.transition("IDLE");
           throw this.recreationRejection();
@@ -305,11 +292,8 @@ export class SandboxManager {
   }
 
   async exec(args: readonly string[], options: ExecOptions = {}): Promise<ContainerResult> {
-    const { step, cwd, user, ...runOptions } = options;
-    if (step) this.assertStep(step);
+    const { cwd, user, ...runOptions } = options;
     const name = await this.ensureRunning();
-    // A recreation that started while waiting for ensureRunning invalidates the step.
-    if (step) this.assertStep(step);
     let result: ContainerResult;
     try {
       result = await this.options.port.run(buildExecArgs(name, args, { cwd, user, input: options.input }), runOptions);
@@ -332,12 +316,6 @@ export class SandboxManager {
       }
     }
     return result;
-  }
-
-  private assertStep(step: SandboxStep): void {
-    if (step.generation !== this.generation) {
-      throw new Error("Sandbox was recreated during this call; the remaining steps were not run");
-    }
   }
 
   private async cleanupAfterFailure(): Promise<boolean> {

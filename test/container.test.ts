@@ -300,21 +300,16 @@ describe("SandboxManager recreation", () => {
     expect(calls.filter((args) => args[0] === "run")).toHaveLength(1);
   });
 
-  it("refuses recreation while a tool call step is in flight and rejects stale steps", async () => {
+  it("refuses recreation while a tool call step is in flight", async () => {
     const { port, calls } = fakePort();
     const manager = new SandboxManager(managerOptions(port));
     await manager.ensureRunning();
-    const token = manager.beginStep();
+    manager.beginStep();
     await expect(manager.recreate([workspace, extra])).rejects.toThrow(/in progress/i);
     expect(calls.filter((args) => args[0] === "rm")).toHaveLength(0);
-    await expect(manager.exec(["cat"], { step: token })).resolves.toMatchObject({ exitCode: 0 });
-
-    // A replacement that started before a step invalidates that step's later commands.
-    manager.endStep();
-    const stale = manager.beginStep();
     manager.endStep();
     await manager.recreate([workspace, extra]);
-    await expect(manager.exec(["cat"], { step: stale })).rejects.toThrow(/recreated/i);
-    expect(calls.filter((args) => args[0] === "exec")).toHaveLength(1);
+    expect(manager.getState()).toBe("RUNNING");
+    expect(manager.getMounts()).toEqual([workspace, extra]);
   });
 });

@@ -134,7 +134,7 @@ export default function (pi: ExtensionAPI) {
         onStateChange: (state) => updateStatus(state, sandbox, table),
       });
       const inStep = async <T>(fn: () => Promise<T>): Promise<T> => {
-        const step = sandbox.beginStep();
+        sandbox.beginStep();
         try {
           return await fn();
         } finally {
