@@ -92,7 +92,7 @@ The [advisory workflow](.github/workflows/mutation-audit.yml) also runs the audi
 2. Run `npm ci --ignore-scripts`, `just check` and `just integration`. Run `scripts/package-release.sh vX.Y.Z` and inspect the archive and notes under `dist/`.
 3. After the PR merges and checks pass, fetch `origin/main`. Tag the reviewed merge commit with `git tag -a vX.Y.Z <commit> -m "Release vX.Y.Z"`. Check the target with `git show vX.Y.Z`.
 4. Push only that tag with `git push origin refs/tags/vX.Y.Z`. The Image workflow checks main history, the version and changelog, scans and publishes the image, then creates a GitHub release. Only tag pushes can publish versioned images. The workflow stops before pushing any image tags if the GitHub release already exists or its absence cannot be confirmed. The package stays private on npm.
-5. Verify the release assets and test a clean install with `pi -e git:github.com/bcrisp4/pi-apple-container@vX.Y.Z --sandbox-image ghcr.io/bcrisp4/pi-apple-container:vX.Y.Z`. Use a new version for corrections to published releases.
+5. [Verify the signed archive and image](SECURITY.md#verify-a-release) and test a clean install with `pi -e git:github.com/bcrisp4/pi-apple-container@vX.Y.Z --sandbox-image ghcr.io/bcrisp4/pi-apple-container:vX.Y.Z`. Use a new version for corrections to published releases.
 
 ## Pull requests
 

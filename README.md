@@ -30,7 +30,7 @@ pi install git:github.com/bcrisp4/pi-apple-container@vX.Y.Z
 pi --sandbox-image ghcr.io/bcrisp4/pi-apple-container:vX.Y.Z
 ```
 
-See the [changelog](CHANGELOG.md) and [release checklist](CONTRIBUTING.md#release-checklist).
+See the [changelog](CHANGELOG.md), [release verification instructions](SECURITY.md#verify-a-release) and [release checklist](CONTRIBUTING.md#release-checklist).
 
 ## Files and mounts
 

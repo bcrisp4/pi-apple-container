@@ -23,8 +23,16 @@ GRAPHQL
 fi
 
 # Push the exact local image tags that Trivy scanned; do not rebuild here.
+digest=
 while IFS= read -r tag; do
-  if [ -n "$tag" ]; then
-    docker push "$tag"
+  [[ -n "$tag" ]] || continue
+  docker push "$tag" | tee "$RUNNER_TEMP/push.log"
+  pushed=$(awk '$2 == "digest:" { print $3 }' "$RUNNER_TEMP/push.log")
+  if [[ ! "$pushed" =~ ^sha256:[0-9a-f]{64}$ || ( -n "$digest" && "$digest" != "$pushed" ) ]]; then
+    echo "::error::Missing or inconsistent registry digest for $tag"
+    exit 1
   fi
+  digest=$pushed
 done <<< "$TAGS"
+test -n "$digest"
+echo "digest=$digest" >> "$GITHUB_OUTPUT"
