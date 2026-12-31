@@ -51,8 +51,12 @@ function resultError(result: ContainerResult, action: string): Error {
 }
 
 function isMissingContainer(result: ContainerResult, name: string): boolean {
-  const detail = `${new TextDecoder().decode(result.stdout)}\n${new TextDecoder().decode(result.stderr)}`.toLowerCase();
-  return detail.includes("container not found") || detail.includes(`container with id ${name.toLowerCase()} not found`);
+  const detail = `${new TextDecoder().decode(result.stdout)}\n${new TextDecoder().decode(result.stderr)}`
+    .trim()
+    .replace(/^Error:\s*/, "")
+    .replace(/^notFound:\s*/, "")
+    .replace(/^"(.*)"$/, "$1");
+  return detail === `container not found: ${name}` || detail === `container with ID ${name} not found`;
 }
 
 function isRunningInspection(result: ContainerResult): boolean {
