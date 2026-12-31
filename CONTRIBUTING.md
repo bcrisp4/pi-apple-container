@@ -1,17 +1,11 @@
 # Contributing
 
-## First check
+## Prerequisites
 
-With Node.js 22.19 or later and npm, run these commands from a clean checkout on Linux or macOS. The portable suite uses the pinned Pi CLI, a loopback provider and temporary directories. It needs no Apple Container service or provider account.
-
-```sh
-npm ci --ignore-scripts
-npm run check
-```
-
-CI runs these commands on Node 22.19.0, 24 and 26. The install skips dependency lifecycle scripts. `npm run check` runs ESLint, TypeScript and Vitest. With [just](https://github.com/casey/just) installed, `just check` runs the same checks.
-
-For live testing use an Apple silicon Mac running macOS 26 or later. Install [Pi](https://github.com/earendil-works/pi) and [Apple Container](https://github.com/apple/container), then start the service with `container system start`.
+1. For development on Linux or macOS, install Node.js 22.19 or later, npm and [just](https://github.com/casey/just).
+2. To run the integration tests, use an Apple silicon Mac running macOS 26 or later. Install [Apple Container](https://github.com/apple/container) and start it with `container system start`.
+3. To try the extension in a live session, install [Pi](https://github.com/earendil-works/pi).
+4. For Dockerfile, shell script and workflow checks, install [hadolint](https://github.com/hadolint/hadolint), ShellCheck and [uv](https://docs.astral.sh/uv/).
 
 ## Project layout
 
@@ -45,7 +39,18 @@ Work in a feature branch and Git worktree under `.agents/worktrees/<task>/`. Dir
 
 ## Local checks
 
-For changes to the image, shell scripts or workflows, run the relevant checks with [hadolint](https://github.com/hadolint/hadolint), ShellCheck and [uv](https://docs.astral.sh/uv/).
+From a clean checkout, install the dependencies and run the checks with [just](justfile).
+
+```sh
+npm ci --ignore-scripts
+just check
+```
+
+`just check` runs ESLint, TypeScript and Vitest. To run only the tests or the type checker, use `just test` or `just typecheck`.
+
+You don't need Apple Container installed or an inference provider configured in Pi to run these tests. They use the project's pinned Pi CLI, a local test server and temporary directories. CI runs the same checks on Node.js 22.19.0, 24 and 26.
+
+If you changed the Dockerfile, shell scripts or workflows, run the relevant commands as well.
 
 ```bash
 hadolint Dockerfile
@@ -58,12 +63,12 @@ uvx --from actionlint-py actionlint
 
 1. Update the exact Pi development versions together and regenerate the lockfile with npm. Keep [Pi-provided packages](https://pi.dev/docs/latest/packages) in `peerDependencies` with `"*"` so Pi supplies them at runtime.
 2. Check the installed SDK's tool factories and renderers against [INV-09](docs/invariants.md#inv-09-symlink-boundary-safety). The tests import two internal SDK modules for prompt and renderer checks. Review any changes to those imports.
-3. Run `npm run check` and `just integration`. The [CLI test](test/index.test.ts) loads the package by directory, the [provider test](test/provider-prompt.test.ts) checks what the model receives and the [renderer check](test/renderer-check.ts) watches host filesystem calls.
+3. Run `just check` and `just integration`. The [CLI test](test/index.test.ts) loads the package by directory, the [provider test](test/provider-prompt.test.ts) checks what the model receives and the [renderer check](test/renderer-check.ts) watches host filesystem calls.
 4. Verify a live session and update the tested Pi version in the README.
 
 ## Tests and verification
 
-Run `just integration` locally with Apple Container running. The tests use the published default image. The suite uses temporary projects and disposable VMs, including one it removes mid-session to check failure handling. It needs no provider credentials. CI runs the portable checks only.
+Run `just integration` on your Mac with Apple Container running. The tests use the published default image. They create temporary projects and disposable VMs, including one they remove mid-session to check how the extension handles a failure. You don't need a provider account. CI skips these tests.
 
 Write a failing test first for any change to behaviour that callers rely on. Prefer real-path tests against Apple Container over mocks of the `container` CLI.
 

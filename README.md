@@ -2,7 +2,7 @@
 
 Run Pi's `read`, `write`, `edit`, `bash`, `!` and `!!` in a disposable Linux VM on Apple silicon. Pi, its session history and provider authentication stay on macOS. Each session gets its own [Apple Container](https://github.com/apple/container) VM.
 
-Tested with Pi 1.12.0 and Apple Container CLI 1.8.0. [Portable checks](CONTRIBUTING.md#first-check) run on Linux and macOS.
+Tested with Pi 1.12.0 and Apple Container CLI 1.8.0.
 
 ## Quick start
 
@@ -17,7 +17,7 @@ You'll need an Apple silicon Mac running macOS 26 or later, [Apple Container](ht
 
 2. Run `pi` from your project directory as usual. Apple Container downloads the Ubuntu image from GHCR on first use. The first launch can take a few minutes.
 
-3. Before sending a prompt, run `/sandbox status` and check for `State: running` and the expected mounts. If Pi does not recognise the command, stop. Pi may be using host tools. Try `!uname -s; pwd; whoami` once the sandbox is running. The default image returns `Linux`, `/workspace` and `dev`.
+3. Try `!uname -s; pwd; whoami` in Pi. With the default image, you should see `Linux`, `/workspace` and `dev`. Run `/sandbox status` to see which directories you're sharing.
 
 The extension loads in future Pi sessions. To remove it, run `pi remove git:github.com/bcrisp4/pi-apple-container`.
 
@@ -59,7 +59,9 @@ Mount changes and resets are available between turns. Mount, unmount and reset r
 
 ## Troubleshooting
 
-If the command is missing, check `pi list` and Pi's startup errors. If the state is `unknown`, Apple Container could not confirm the VM's state. Check `container system status` before continuing. Once loaded, the extension reports sandbox failures without falling back to the host.
+If Pi doesn't recognise `/sandbox status`, the extension may not have loaded. Check `pi list` and Pi's startup messages. Without the extension, Pi's built-in tools run on macOS.
+
+Once the extension loads, its tools report sandbox errors without falling back to macOS. If `/sandbox status` shows `unknown`, check the service with `container system status`.
 
 If startup fails and the extension cannot confirm cleanup, it blocks further commands. Restore the service and exit Pi to retry cleanup. Check `container list --all` for the reported name before starting a fresh session.
 
