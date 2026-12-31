@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type {
   BashOperations,
@@ -8,30 +7,15 @@ import type {
   ReadOperations,
   WriteOperations,
 } from "@earendil-works/pi-coding-agent";
-import { SandboxManager, type SandboxState } from "./container.ts";
-import { ContainerCliPort, validateMountTable } from "./io.ts";
-import { parseMountSpec, parseMountSpecs, resolveHostPath, type MountSpec, type MountTable } from "./mounts.ts";
-import { createGuestOperations, type GuestOperations } from "./operations.ts";
+import { validateMountTable } from "./io.ts";
+import { parseMountSpec, resolveHostPath } from "./mounts.ts";
+import { createSandboxSession, DEFAULT_CONFIG } from "./session.ts";
 import {
   createSandboxBashDefinition,
   createSandboxEditDefinition,
   createSandboxReadDefinition,
   createSandboxWriteDefinition,
 } from "./tools.ts";
-
-interface SandboxConfig {
-  readonly image: string;
-  readonly cpus: number;
-  readonly memory: string;
-  readonly mount: string | undefined;
-}
-
-const DEFAULT_CONFIG: SandboxConfig = {
-  image: "ghcr.io/bcrisp4/pi-apple-container:latest",
-  cpus: 4,
-  memory: "4g",
-  mount: undefined,
-};
 
 const USAGE = "Usage: /sandbox status | mount <host-path>[:ro|:rw] | unmount <host-or-guest-path> | reset";
 const RESET_NOTICE = "Container-local state outside mounted directories has been reset.";
@@ -57,128 +41,10 @@ export default function (pi: ExtensionAPI) {
     default: DEFAULT_CONFIG.memory,
   });
 
-  let config: SandboxConfig = DEFAULT_CONFIG;
-  let configurationError: unknown = undefined;
-  let currentContext: ExtensionContext | undefined;
-  let manager: SandboxManager | undefined;
-  // The committed mount table; replaced only once the manager commits a recreation.
-  let table: MountTable | undefined;
-  // Original specs for each extra mount, index-aligned with table.extras; used for unmount spelling.
-  let tableSpecs: readonly MountSpec[] = [];
-  let operations: GuestOperations | undefined;
-  let initializing: Promise<GuestOperations> | undefined;
-  let stepRunner: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
+  const session = createSandboxSession(pi);
+  const { initialize, ensureRunning, inStep } = session;
+  const getMounts = () => session.active().mounts.all;
   let commandQueue: Promise<void> = Promise.resolve();
-
-  function flag(piApi: ExtensionAPI, name: string, fallback: string): string {
-    const value = piApi.getFlag(name);
-    return typeof value === "string" ? value : fallback;
-  }
-
-  function configure(): void {
-    try {
-      configureValidated();
-    } catch (error) {
-      configurationError = error;
-      throw error;
-    }
-  }
-
-  function configureValidated(): void {
-    const cpusText = flag(pi, "sandbox-cpus", String(DEFAULT_CONFIG.cpus));
-    if (!/^[1-9]\d*$/.test(cpusText)) throw new Error("--sandbox-cpus must be a positive integer");
-    const memory = flag(pi, "sandbox-memory", DEFAULT_CONFIG.memory);
-    if (!memory || /\s/.test(memory) || memory.startsWith("-")) throw new Error("--sandbox-memory must be a non-empty size");
-    const image = flag(pi, "sandbox-image", DEFAULT_CONFIG.image);
-    if (!image || /\s/.test(image) || image.startsWith("-")) throw new Error("--sandbox-image must be a non-empty image reference");
-    config = {
-      image,
-      cpus: Number(cpusText),
-      memory,
-      mount: flag(pi, "sandbox-mount", ""),
-    };
-    configurationError = undefined;
-  }
-
-  function updateStatus(state: SandboxState, sandbox = manager, mounts = table): void {
-    if (!currentContext?.hasUI) return;
-    const name = sandbox?.name ?? "starting";
-    const extraCount = mounts?.extras.length ?? 0;
-    const extraText = extraCount === 0 ? "" : `, ${extraCount} extra mount${extraCount === 1 ? "" : "s"}`;
-    const text = state === "RUNNING"
-      ? `Sandbox: ${name} (/workspace${extraText})`
-      : `Sandbox: ${state.toLowerCase()} (${name})`;
-    currentContext.ui.setStatus("sandbox", currentContext.ui.theme.fg(state === "RUNNING" ? "accent" : "muted", text));
-  }
-
-  function initialize(): Promise<GuestOperations> {
-    if (configurationError !== undefined) return Promise.reject(configurationError);
-    if (operations) return Promise.resolve(operations);
-    if (initializing) return initializing;
-    initializing = (async () => {
-      const localCwd = process.cwd();
-      const homeDir = homedir();
-      const specs: MountSpec[] = parseMountSpecs(config.mount, localCwd, homeDir);
-      const mounts = await validateMountTable(localCwd, specs, homeDir);
-      if (configurationError !== undefined) throw configurationError;
-      const port = new ContainerCliPort();
-      const sandbox = new SandboxManager({
-        name: `pi-sandbox-${randomUUID().slice(0, 8)}`,
-        image: config.image,
-        cpus: config.cpus,
-        memory: config.memory,
-        mounts: mounts.all,
-        port,
-        onStateChange: (state) => updateStatus(state, sandbox, table),
-      });
-      const inStep = async <T>(fn: () => Promise<T>): Promise<T> => {
-        sandbox.beginStep();
-        try {
-          return await fn();
-        } finally {
-          sandbox.endStep();
-        }
-      };
-      const guestOperations = createGuestOperations(sandbox, () => {
-        if (!table) throw new Error("Sandbox mounts are not initialized");
-        return table;
-      }, {
-        createId: randomUUID,
-        inStep,
-        // The probe runs only against an already-running container so a stale mount list never starts one.
-        probeShell: (args) => {
-          const state = sandbox.getState();
-          if (state !== "RUNNING") return Promise.reject(new Error(`Sandbox is ${state}; tool execution is unavailable`));
-          return sandbox.exec(args);
-        },
-      });
-      stepRunner = inStep;
-      manager = sandbox;
-      table = mounts;
-      tableSpecs = specs;
-      operations = guestOperations;
-      updateStatus(sandbox.getState(), sandbox, mounts);
-      return guestOperations;
-    })().catch((error) => {
-      initializing = undefined;
-      manager = undefined;
-      table = undefined;
-      tableSpecs = [];
-      operations = undefined;
-      throw error;
-    });
-    return initializing;
-  }
-
-  async function ensureRunning(context?: ExtensionContext): Promise<GuestOperations> {
-    if (configurationError !== undefined) throw configurationError;
-    if (context) currentContext = context;
-    const guestOperations = await initialize();
-    if (!manager) throw new Error("Sandbox manager is not initialized");
-    await manager.ensureRunning();
-    updateStatus(manager.getState(), manager, table);
-    return guestOperations;
-  }
 
   const lazyRead: ReadOperations = {
     readFile: async (filePath) => (await initialize()).read.readFile(filePath),
@@ -200,20 +66,17 @@ export default function (pi: ExtensionAPI) {
 
   // Register overrides immediately: a startup failure must never expose Pi's local tools.
   pi.registerTool(createSandboxReadDefinition(lazyRead));
-  const inStep = <T>(fn: () => Promise<T>): Promise<T> => (stepRunner ?? ((run: () => Promise<T>) => run()))(fn);
-  pi.registerTool(createSandboxWriteDefinition(lazyWrite, () => table?.all ?? [], () => ensureRunning(), inStep));
-  pi.registerTool(createSandboxEditDefinition(lazyEdit, () => table?.all ?? [], () => ensureRunning(), inStep));
+  pi.registerTool(createSandboxWriteDefinition(lazyWrite, getMounts, ensureRunning, inStep));
+  pi.registerTool(createSandboxEditDefinition(lazyEdit, getMounts, ensureRunning, inStep));
   pi.registerTool(createSandboxBashDefinition(lazyBash));
 
   pi.on("tool_execution_start", (_event, context) => {
-    currentContext = context;
+    session.setContext(context);
   });
 
   pi.on("session_start", async (_event, context) => {
-    currentContext = context;
     try {
-      configure();
-      await ensureRunning(context);
+      await session.start(context);
     } catch (error) {
       if (context.hasUI) {
         context.ui.setStatus("sandbox", context.ui.theme.fg("error", `Sandbox: error (${error instanceof Error ? error.message : String(error)})`));
@@ -223,26 +86,10 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  pi.on("session_shutdown", async (_event, context) => {
-    const activeManager = manager;
-    manager = undefined;
-    table = undefined;
-    tableSpecs = [];
-    operations = undefined;
-    stepRunner = undefined;
-    initializing = undefined;
-    try {
-      if (activeManager) await activeManager.shutdown();
-    } finally {
-      configurationError = undefined;
-      config = DEFAULT_CONFIG;
-      currentContext = undefined;
-      if (context.hasUI) context.ui.setStatus("sandbox", undefined);
-    }
-  });
+  pi.on("session_shutdown", (_event, context) => session.shutdown(context));
 
   pi.on("user_bash", (_event, context) => {
-    currentContext = context;
+    session.setContext(context);
     return {
       operations: {
         exec: (command: string, cwd: string, options: Parameters<BashOperations["exec"]>[2]) =>
@@ -253,7 +100,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_agent_start", async (event, context) => {
     await ensureRunning(context);
-    if (!table) throw new Error("Sandbox mounts are not initialized");
+    const { mounts: table } = session.active();
     const options = event.systemPromptOptions;
     const cwd = table.workspace.guestPath;
     const sandbox = [
@@ -282,61 +129,24 @@ export default function (pi: ExtensionAPI) {
     if (context.hasUI) context.ui.notify(message, type);
   }
 
-  function assertSessionReady(): { sandbox: SandboxManager; mounts: MountTable; localCwd: string } {
-    if (configurationError !== undefined) throw configurationError;
-    if (!manager || !table) throw new Error("Sandbox session is not active");
-    return { sandbox: manager, mounts: table, localCwd: process.cwd() };
-  }
-
-  async function describeStatus(): Promise<string> {
-    const { sandbox, mounts } = assertSessionReady();
-    const state = await sandbox.inspectState() ?? "unknown (inspection unavailable)";
-    const stopping = sandbox.getState() === "STOPPING";
-    const lines = [
-      `Container: ${sandbox.name}`,
-      stopping ? `State: stopping (tools blocked)\nVM inspection: ${state}` : `State: ${state}`,
-      `Image: ${config.image}`,
-      `CPUs: ${config.cpus}`,
-      `Memory: ${config.memory}`,
-      stopping ? "Committed mounts (unconfirmed for this VM):" : "Mounts:",
-      `  ${mounts.workspace.hostPath} -> ${mounts.workspace.guestPath} (rw)`,
-      ...mounts.extras.map((mount) => `  ${mount.hostPath} -> ${mount.guestPath} (${mount.mode})`),
-    ];
-    return lines.join("\n");
-  }
-
-  // Commit a recreated sandbox and its mount table together, then refresh the UI (CON-04).
-  async function recreateWith(context: ExtensionContext, nextSpecs: readonly MountSpec[], nextTable: MountTable, success: string): Promise<void> {
-    const { sandbox } = assertSessionReady();
-    // A streaming turn holds a prompt with the old mount mapping; a reused guest path could redirect it.
-    if (!context.isIdle()) {
-      throw new Error("Cannot change sandbox mounts while the agent is running; wait for the turn to finish");
-    }
-    await sandbox.recreate(nextTable.all);
-    table = nextTable;
-    tableSpecs = nextSpecs;
-    currentContext = context;
-    updateStatus(sandbox.getState(), sandbox, nextTable);
-    notify(context, `${success} ${RESET_NOTICE}`);
-  }
-
   async function handleMount(context: ExtensionContext, argument: string): Promise<void> {
-    const active = assertSessionReady();
+    const active = session.active();
     if (!argument) {
       notify(context, "Usage: /sandbox mount <host-path>[:ro|:rw]", "error");
       return;
     }
     const addition = parseMountSpec(argument, active.localCwd, homedir());
     if (addition.mode !== "ro" && addition.mode !== "rw") throw new Error(`Invalid mount mode "${String(addition.mode)}" in ${argument}`);
-    const nextSpecs = [...tableSpecs, addition];
+    const nextSpecs = [...active.specs, addition];
     const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), active.mounts.extras);
     const added = nextTable.extras.at(-1);
     if (!added) throw new Error("Sandbox mount list is inconsistent");
-    await recreateWith(context, nextSpecs, nextTable, `Mounted ${added.hostPath} at ${added.guestPath} (${added.mode}).`);
+    await session.recreateWith(context, nextSpecs, nextTable);
+    notify(context, `Mounted ${added.hostPath} at ${added.guestPath} (${added.mode}). ${RESET_NOTICE}`);
   }
 
   async function handleUnmount(context: ExtensionContext, argument: string): Promise<void> {
-    const active = assertSessionReady();
+    const active = session.active();
     if (!argument) {
       notify(context, "Usage: /sandbox unmount <host-or-guest-path>", "error");
       return;
@@ -347,7 +157,7 @@ export default function (pi: ExtensionAPI) {
       if (mount.guestPath === input || mount.hostPath === input) return true;
       if (mount.hostPath === resolved) return true;
       // Match the spelling the user mounted (e.g. /tmp vs /private/tmp, or a symlink alias).
-      const spec = tableSpecs[mountIndex];
+      const spec = active.specs[mountIndex];
       return spec !== undefined && spec.hostPath === resolved;
     });
     if (index === -1) {
@@ -355,16 +165,18 @@ export default function (pi: ExtensionAPI) {
     }
     const removed = active.mounts.extras[index];
     if (!removed) throw new Error(`No extra mount matches ${input}`);
-    const nextSpecs = tableSpecs.filter((_spec, specIndex) => specIndex !== index);
+    const nextSpecs = active.specs.filter((_spec, specIndex) => specIndex !== index);
     const retained = active.mounts.extras.filter((_mount, mountIndex) => mountIndex !== index);
     const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), retained);
-    await recreateWith(context, nextSpecs, nextTable, `Unmounted ${removed.guestPath} (${removed.hostPath}).`);
+    await session.recreateWith(context, nextSpecs, nextTable);
+    notify(context, `Unmounted ${removed.guestPath} (${removed.hostPath}). ${RESET_NOTICE}`);
   }
 
   async function handleReset(context: ExtensionContext): Promise<void> {
-    const active = assertSessionReady();
-    const nextTable = await validateMountTable(active.localCwd, tableSpecs, homedir(), active.mounts.extras);
-    await recreateWith(context, tableSpecs, nextTable, "Sandbox reset.");
+    const active = session.active();
+    const nextTable = await validateMountTable(active.localCwd, active.specs, homedir(), active.mounts.extras);
+    await session.recreateWith(context, active.specs, nextTable);
+    notify(context, `Sandbox reset. ${RESET_NOTICE}`);
   }
 
   pi.registerCommand("sandbox", {
@@ -381,11 +193,11 @@ export default function (pi: ExtensionAPI) {
         const match = /^(\S+)(?:[ \t]+([\s\S]*))?$/.exec(trimmedStart);
         const subcommand = match?.[1] ?? "";
         const argument = (match?.[2] ?? "").replace(/\s+$/, "");
-        currentContext = context;
+        session.setContext(context);
         try {
           switch (subcommand) {
             case "status":
-              notify(context, await describeStatus());
+              notify(context, await session.describeStatus());
               return;
             case "mount":
               await handleMount(context, argument);

@@ -16,7 +16,7 @@
 | `SECURITY.md` | Vulnerability report process and security boundary scope. |
 | `.github/` | CI, image publishing, CodeQL, dependency review, Dependabot, and PR template. |
 | `scripts/setup-github.sh` | Idempotent GitHub repository settings and ruleset script. |
-| `src/` | Pi TypeScript extension modules. `index.ts` registers the tools, flags, and `/sandbox` command (`status`, `mount`, `unmount`, `reset`). |
+| `src/` | Pi TypeScript extension modules. `index.ts` registers Pi tools, events, flags and commands. `session.ts` owns startup, shutdown and the committed mounts. |
 | `justfile` | Local lint, typecheck, and test tasks. |
 | `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image, built with `just build-image`, rebuilt daily and scanned for fixable HIGH/CRITICAL OS CVEs with Trivy, and published to `ghcr.io/bcrisp4/pi-apple-container` on `main` and `v*` tags. |
 

@@ -74,6 +74,23 @@ it("executes and renders completed tool calls without host file lookups", async 
   await checkHostLookups(pi);
 });
 
+it("cancels startup during mount validation without starting a VM after shutdown", async () => {
+  const pi = createHarness();
+  const start = pi.handlers.get("session_start")!;
+  const pending = start({}, pi.context);
+  await pi.handlers.get("session_shutdown")!({}, pi.context);
+  await pending;
+
+  expect(runCalls()).toHaveLength(0);
+  expect(pi.statuses.at(-1)).toBeUndefined();
+  await runCommand(pi, "status");
+  expect(pi.notifications.at(-1)?.message).toContain("not active");
+
+  await start({}, pi.context);
+  expect(runCalls()).toHaveLength(1);
+  expect(pi.statuses.at(-1)).toContain("/workspace");
+});
+
 describe("sandbox system prompt", () => {
   it.each([
     ["structured", undefined],
