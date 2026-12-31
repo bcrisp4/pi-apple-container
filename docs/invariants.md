@@ -244,9 +244,9 @@ For any user-supplied `--sandbox-image`, the extension never assumes a `dev` use
 
 | Command | Evidence | Where |
 | --- | --- | --- |
-| `npm run lint` | [ESLint](../eslint.config.mjs) checks promise handling, host I/O boundaries and Pi helpers. | CI and local |
-| `npm run typecheck` | [Strict TypeScript](../tsconfig.json), including branded host and guest paths. | CI and local |
-| `npm test` | Vitest examples, simulated CLI failures, the real Pi CLI with invalid configuration, [renderers](../test/renderer-check.ts) and [requests to a loopback provider](../test/provider-prompt.test.ts). | CI and local |
+| `just lint` | [ESLint](../eslint.config.mjs) checks promise handling, host I/O boundaries and Pi helpers. | CI and local |
+| `just typecheck` | [Strict TypeScript](../tsconfig.json), including branded host and guest paths. | CI and local |
+| `just test` | Vitest examples, simulated CLI failures, the real Pi CLI with invalid configuration, [renderers](../test/renderer-check.ts) and [requests to a loopback provider](../test/provider-prompt.test.ts). | CI and local |
 | `just integration` | [Live VM tests](../test/sandbox.integration.ts) use Apple Container with the published default image and Alpine 3.23 (`CON-06`). | Local Apple silicon Mac |
 
 The tests exercise specific cases. They do not exhaust concurrent schedules or cover arbitrary custom images. Verify custom image compatibility separately against `CON-06`.

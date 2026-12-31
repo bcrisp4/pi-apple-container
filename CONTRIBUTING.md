@@ -4,8 +4,9 @@
 
 1. For development on Linux or macOS, install Node.js 22.19 or later, npm and [just](https://github.com/casey/just).
 2. To run the integration tests, use an Apple silicon Mac running macOS 26 or later. Install [Apple Container](https://github.com/apple/container) and start it with `container system start`.
-3. To try the extension in a live session, install [Pi](https://github.com/earendil-works/pi).
-4. For Dockerfile, shell script and workflow checks, install [hadolint](https://github.com/hadolint/hadolint), ShellCheck and [uv](https://docs.astral.sh/uv/).
+3. For `just check-repo`, install [hadolint](https://github.com/hadolint/hadolint), ShellCheck, [jq](https://jqlang.org/) and [uv](https://docs.astral.sh/uv/).
+
+Run `just ci` from a fresh checkout. Use `just check` as you work and `just --list` to see all available commands.
 
 ## Project layout
 
@@ -17,47 +18,42 @@
 | `.github/` | CI, image publishing, CodeQL, dependency review, Dependabot, and PR template. |
 | `scripts/setup-github.sh` | Idempotent GitHub repository settings and ruleset script. |
 | `src/` | Pi TypeScript extension modules. `index.ts` registers Pi tools, events, flags and commands. `session.ts` owns startup, shutdown and the committed mounts. |
-| `justfile` | Local lint, typecheck, and test tasks. |
+| `justfile` | Local development, checks and release preparation. |
 | `Dockerfile` | Default Ubuntu 26.04 LTS sandbox image, built with `just build-image`, rebuilt daily and scanned for fixable HIGH/CRITICAL OS CVEs with Trivy, and published to `ghcr.io/bcrisp4/pi-apple-container` on `main` and `v*` tags. |
 
 ## Develop safely
 
-For normal installation, see the [quick start](README.md#quick-start). To test a checkout without changing your installed packages, load it for one session from a test project. `--no-extensions` disables automatic discovery so an installed copy won't load alongside it.
+For normal installation, see the [quick start](README.md#quick-start). To try your changes, run this from the extension checkout and point it at a test project. Pi mounts that project read-write.
 
-```bash
-pi --no-extensions -e ~/src/pi-apple-container
+```sh
+just dev ~/src/my-test-project
 ```
 
-Apple Container pulls the published image on first use. To test Dockerfile changes, build and select the local image explicitly.
+This uses the Pi CLI installed by `just ci` and loads this checkout for one session. It disables extension discovery so an installed copy won't load alongside it. Apple Container pulls the published image on first use.
 
-```bash
-(cd ~/src/pi-apple-container && just build-image)
-pi --no-extensions -e ~/src/pi-apple-container --sandbox-image pi-sandbox:latest
+To try a Dockerfile change, build the image locally and pass it to Pi.
+
+```sh
+just build-image
+just dev ~/src/my-test-project --sandbox-image pi-sandbox:latest
 ```
 
 Work in a feature branch and Git worktree under `.agents/worktrees/<task>/`. Direct pushes to `main` fail under the branch ruleset.
 
 ## Local checks
 
-From a clean checkout, install the dependencies and run the checks with [just](justfile).
+`just ci` replaces `node_modules` with the versions in `package-lock.json`, skips install scripts and runs `just check`. GitHub runs the same Node.js checks on 22.19.0, 24 and 26. Locally you use your installed Node.js version.
 
-```sh
-npm ci --ignore-scripts
-just check
-```
+You don't need Apple Container installed or an inference provider configured in Pi to run these tests. They use the project's pinned Pi CLI, a local test server and temporary directories.
 
-`just check` runs Prettier, ESLint, TypeScript and Vitest. To run only the tests or the type checker, use `just test` or `just typecheck`. Use `npm run format` to format the TypeScript sources, tests and tool configuration.
-
-You don't need Apple Container installed or an inference provider configured in Pi to run these tests. They use the project's pinned Pi CLI, a local test server and temporary directories. CI runs the same checks on Node.js 22.19.0, 24 and 26.
-
-If you changed the Dockerfile, shell scripts or workflows, run the relevant commands as well.
-
-```bash
-hadolint Dockerfile
-shellcheck scripts/*.sh
-uvx zizmor .github/workflows
-uvx --from actionlint-py actionlint
-```
+| Command | When to use it |
+| --- | --- |
+| `just install` | Reinstall locked dependencies without running checks. |
+| `just check` | Check formatting, lint, types and tests with the installed dependencies. |
+| `just format` | Apply Prettier's formatting changes. |
+| `just lint`, `just typecheck`, `just test` | Run ESLint, TypeScript or Vitest individually. |
+| `just check-repo` | Run `just check` plus the Dockerfile, script and workflow checks. |
+| `just check-image`, `just check-scripts`, `just check-workflows` | Run one group of repository checks. The script checks include a simulated image push. |
 
 ## Upgrading Pi
 
@@ -72,7 +68,7 @@ Run `just integration` on your Mac with Apple Container running. The tests use t
 
 Write a failing test first for any change to behaviour that callers rely on. Prefer real-path tests against Apple Container over mocks of the `container` CLI.
 
-Verify changes in a live Pi session with `pi --no-extensions -e <worktree-path>`:
+Verify changes in a live Pi session with `just dev ~/src/my-test-project`:
 
 1. Confirm `read`, `write`, `edit`, `bash`, and `!` run inside the Linux VM.
 2. Confirm host paths outside `/workspace` and explicit extra mounts stay unreachable.
@@ -88,8 +84,8 @@ The [advisory workflow](.github/workflows/mutation-audit.yml) also runs the audi
 
 ## Release checklist
 
-1. In a release PR, update `package.json` and the lockfile with `npm version X.Y.Z --no-git-tag-version` if the version has changed. Add a non-empty `## [X.Y.Z]` section to [CHANGELOG.md](CHANGELOG.md). Pi uses the package version to display changes.
-2. Run `npm ci --ignore-scripts`, `just check` and `just integration`. Run `scripts/package-release.sh vX.Y.Z` and inspect the archive and notes under `dist/`.
+1. In a release PR, update `package.json` and the lockfile with `just bump X.Y.Z` if the version has changed. Add a non-empty `## [X.Y.Z]` section to [CHANGELOG.md](CHANGELOG.md). Pi uses the package version to display changes.
+2. Run `just ci` and `just integration`. Run `just package vX.Y.Z` and inspect the archive and notes under `dist/`.
 3. After the PR merges and checks pass, fetch `origin/main`. Tag the reviewed merge commit with `git tag -a vX.Y.Z <commit> -m "Release vX.Y.Z"`. Check the target with `git show vX.Y.Z`.
 4. Push only that tag with `git push origin refs/tags/vX.Y.Z`. The Image workflow checks main history, the version and changelog, scans and publishes the image, then creates a GitHub release. Only tag pushes can publish versioned images. The workflow stops before pushing any image tags if the GitHub release already exists or its absence cannot be confirmed. The package stays private on npm.
 5. [Verify the signed archive and image](SECURITY.md#verify-a-release) and test a clean install with `pi -e git:github.com/bcrisp4/pi-apple-container@vX.Y.Z --sandbox-image ghcr.io/bcrisp4/pi-apple-container:vX.Y.Z`. Use a new version for corrections to published releases.
