@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -147,3 +148,32 @@ describe("Apple Container", { timeout: 30000 }, () => {
     `]);
   });
 });
+
+it("uses Alpine's default user and /bin/sh without bash or sudo", async () => {
+  const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-alpine-")));
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(workspace);
+  const pi = createHarness({ "sandbox-image": "alpine:3.23" });
+  const tool = (name: string, args: object) =>
+    pi.tools.get(name)!.execute("alpine", args, undefined, undefined, pi.context);
+  try {
+    await pi.handlers.get("session_start")!({}, pi.context);
+    const marker = `/tmp/pi-agent-${randomUUID()}`;
+    const result = await tool("bash", { command: `id -u; echo "$0"; pwd; ! command -v bash && ! command -v sudo && printf agent > ${marker}` });
+    expect(result.structuredContent.exit_code).toBe(0);
+    expect(result.content[0].text.trim()).toBe("0\n/bin/sh\n/workspace");
+
+    await tool("write", { path: "nested/note", content: "one" });
+    await tool("edit", { path: "nested/note", edits: [{ oldText: "one", newText: "two" }] });
+    expect((await tool("read", { path: "nested/note" })).content[0].text).toBe("two");
+    const shell: BashOperations = pi.handlers.get("user_bash")!({}, pi.context).operations;
+    const check = await shell.exec(`test "$(cat nested/note)" = two && test "$(cat ${marker})" = agent`, workspace, { onData: () => {} });
+    expect(check.exitCode).toBe(0);
+  } finally {
+    cwd.mockRestore();
+    try {
+      await pi.handlers.get("session_shutdown")!({}, pi.context);
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  }
+}, 300000);

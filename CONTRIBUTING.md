@@ -68,7 +68,7 @@ uvx --from actionlint-py actionlint
 
 ## Tests and verification
 
-Run `just integration` on your Mac with Apple Container running. The tests use the published default image. They create temporary projects and disposable VMs, including one they remove mid-session to check how the extension handles a failure. You don't need a provider account. CI skips these tests.
+Run `just integration` on your Mac with Apple Container running. The tests use the published default image and `alpine:3.23` to check the default user and `/bin/sh` fallback. They create temporary projects and disposable VMs, including one they remove mid-session to check how the extension handles a failure. You don't need a provider account. CI skips these tests.
 
 Write a failing test first for any change to behaviour that callers rely on. Prefer real-path tests against Apple Container over mocks of the `container` CLI.
 
