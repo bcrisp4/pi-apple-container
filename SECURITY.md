@@ -8,7 +8,7 @@ Include the version, reproduction steps, and security impact. You will receive a
 
 ## Supported versions
 
-Security fixes land on `main`. Until the first tagged release, use the latest commit on `main` and include the commit ID and Pi version in reports.
+Security fixes land on `main` and ship in the next release. Use the latest release or, before the first release, the latest commit on `main`. Include the tag or commit ID and Pi version in reports.
 
 ## Scope
 

@@ -86,6 +86,14 @@ Review surviving changes for behaviour a caller could observe. For example, woul
 
 The [advisory workflow](.github/workflows/mutation-audit.yml) also runs the audit on Node 24 for PRs that touch mount or lifecycle code, the related portable tests or the audit itself. Open the workflow summary for scores and surviving mutations. Download the `mutation-report` artifact within seven days and open `mutation.html` to inspect the changes. The audit does not block merges. A score threshold can miss a single unsafe change and penalise changes that preserve behaviour.
 
+## Release checklist
+
+1. In a release PR, update `package.json` and the lockfile with `npm version X.Y.Z --no-git-tag-version` if the version has changed. Add a non-empty `## [X.Y.Z]` section to [CHANGELOG.md](CHANGELOG.md). Pi uses the package version to display changes.
+2. Run `npm ci --ignore-scripts`, `just check` and `just integration`. Run `scripts/package-release.sh vX.Y.Z` and inspect the archive and notes under `dist/`.
+3. After the PR merges and checks pass, fetch `origin/main`. Tag the reviewed merge commit with `git tag -a vX.Y.Z <commit> -m "Release vX.Y.Z"`. Check the target with `git show vX.Y.Z`.
+4. Push only that tag with `git push origin refs/tags/vX.Y.Z`. The Image workflow checks main history, the version and changelog, scans and publishes the image, then creates a GitHub release. The package stays private on npm.
+5. Verify the release assets and test a clean install with `pi -e git:github.com/bcrisp4/pi-apple-container@vX.Y.Z --sandbox-image ghcr.io/bcrisp4/pi-apple-container:vX.Y.Z`. Use a new version for corrections to published releases.
+
 ## Pull requests
 
 1. Create a feature branch from `main`.

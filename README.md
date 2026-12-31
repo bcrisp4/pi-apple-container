@@ -21,6 +21,17 @@ You'll need an Apple silicon Mac running macOS 26 or later, [Apple Container](ht
 
 The extension loads in future Pi sessions. To remove it, run `pi remove git:github.com/bcrisp4/pi-apple-container`.
 
+## Versioned installs
+
+For a [published release](https://github.com/bcrisp4/pi-apple-container/releases), replace `vX.Y.Z` with its tag. Pin the extension and image separately. The default image tracks `latest` even when the extension is pinned.
+
+```sh
+pi install git:github.com/bcrisp4/pi-apple-container@vX.Y.Z
+pi --sandbox-image ghcr.io/bcrisp4/pi-apple-container:vX.Y.Z
+```
+
+See the [changelog](CHANGELOG.md) and [release checklist](CONTRIBUTING.md#release-checklist).
+
 ## Files and mounts
 
 The current directory appears at `/workspace` read-write. Changes show up immediately on both sides. File tools accept relative paths, guest paths and absolute host paths under a mount. The most specific mount wins. Other absolute paths resolve inside Linux. Use guest paths in shell commands.
