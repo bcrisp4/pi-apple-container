@@ -110,42 +110,51 @@ describe("Apple Container", { timeout: 30000 }, () => {
     expect(result.exitCode).toBe(0);
   });
 
-  it.each(["read", "write", "edit", "bash", "user_bash"] as const)("fails closed after VM loss during %s", async (route) => {
-    const file = path.join(workspace, "marker");
-    fs.writeFileSync(file, "original");
-    const args = fixtureCalls(file);
-    const options = { onData: () => {} };
-    const warmup = await shell.exec("true", workspace, options);
-    expect(warmup.exitCode).toBe(0);
-    const name = await containerName();
-    execFileSync("container", ["rm", "-f", name]);
-    const call = route === "user_bash"
-      ? shell.exec(args.bash.command, workspace, options)
-      : tool(route, args[route]);
-    await expect(call).rejects.toThrow(/Sandbox is not running/);
-    expect(fs.readFileSync(file, "utf8")).toBe("original");
-  });
+  it.each(["read", "write", "edit", "bash", "user_bash"] as const)(
+    "fails closed after VM loss during %s",
+    async (route) => {
+      const file = path.join(workspace, "marker");
+      fs.writeFileSync(file, "original");
+      const args = fixtureCalls(file);
+      const options = { onData: () => {} };
+      const warmup = await shell.exec("true", workspace, options);
+      expect(warmup.exitCode).toBe(0);
+      const name = await containerName();
+      execFileSync("container", ["rm", "-f", name]);
+      const call = route === "user_bash" ? shell.exec(args.bash.command, workspace, options) : tool(route, args[route]);
+      await expect(call).rejects.toThrow(/Sandbox is not running/);
+      expect(fs.readFileSync(file, "utf8")).toBe("original");
+    },
+  );
 
   it.each(["abort", "timeout"])("kills the entire guest process group on %s", async (mode) => {
     const name = await containerName();
     const controller = new AbortController();
     let output = "";
     const command = 'touch /tmp/started; sleep 60 & a=$!; sleep 61 & b=$!; echo "$$ $a $b"; wait';
-    await expect(shell.exec(command, workspace, {
-      signal: controller.signal,
-      timeout: mode === "timeout" ? 2 : 10,
-      onData(chunk) {
-        output += chunk.toString();
-        if (mode === "abort" && output.includes("\n")) controller.abort();
-      },
-    })).rejects.toThrow(mode === "abort" ? /^aborted$/ : /^timeout:2$/);
+    await expect(
+      shell.exec(command, workspace, {
+        signal: controller.signal,
+        timeout: mode === "timeout" ? 2 : 10,
+        onData(chunk) {
+          output += chunk.toString();
+          if (mode === "abort" && output.includes("\n")) controller.abort();
+        },
+      }),
+    ).rejects.toThrow(mode === "abort" ? /^aborted$/ : /^timeout:2$/);
     const pids = output.trim();
     expect(pids).toMatch(/^\d+ \d+ \d+$/);
-    execFileSync("container", ["exec", name, "/bin/sh", "-ec", `
+    execFileSync("container", [
+      "exec",
+      name,
+      "/bin/sh",
+      "-ec",
+      `
       test -f /tmp/started
       for pid in ${pids}; do test ! -e /proc/$pid; done
       for file in /tmp/.pi-exec-*.pgid; do test ! -e "$file"; done
-    `]);
+    `,
+    ]);
   });
 });
 
@@ -158,7 +167,9 @@ it("uses Alpine's default user and /bin/sh without bash or sudo", async () => {
   try {
     await pi.handlers.get("session_start")!({}, pi.context);
     const marker = `/tmp/pi-agent-${randomUUID()}`;
-    const result = await tool("bash", { command: `id -u; echo "$0"; pwd; ! command -v bash && ! command -v sudo && printf agent > ${marker}` });
+    const result = await tool("bash", {
+      command: `id -u; echo "$0"; pwd; ! command -v bash && ! command -v sudo && printf agent > ${marker}`,
+    });
     expect(result.structuredContent.exit_code).toBe(0);
     expect(result.content[0].text.trim()).toBe("0\n/bin/sh\n/workspace");
 
@@ -166,7 +177,9 @@ it("uses Alpine's default user and /bin/sh without bash or sudo", async () => {
     await tool("edit", { path: "nested/note", edits: [{ oldText: "one", newText: "two" }] });
     expect((await tool("read", { path: "nested/note" })).content[0].text).toBe("two");
     const shell: BashOperations = pi.handlers.get("user_bash")!({}, pi.context).operations;
-    const check = await shell.exec(`test "$(cat nested/note)" = two && test "$(cat ${marker})" = agent`, workspace, { onData: () => {} });
+    const check = await shell.exec(`test "$(cat nested/note)" = two && test "$(cat ${marker})" = agent`, workspace, {
+      onData: () => {},
+    });
     expect(check.exitCode).toBe(0);
   } finally {
     cwd.mockRestore();

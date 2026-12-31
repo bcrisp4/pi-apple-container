@@ -26,16 +26,19 @@ const writeSchema = Type.Object({
   content: Type.String({ description: "Content to write to the file" }),
 });
 
-const editSchema = Type.Object({
-  path: Type.String({ description: "Path to the file to edit (relative or absolute)" }),
-  edits: Type.Array(
-    Type.Object({
-      oldText: Type.String({ description: "Exact text for one targeted replacement" }),
-      newText: Type.String({ description: "Replacement text for this targeted edit" }),
-    }),
-    { description: "One or more targeted replacements applied to the original file" },
-  ),
-}, {});
+const editSchema = Type.Object(
+  {
+    path: Type.String({ description: "Path to the file to edit (relative or absolute)" }),
+    edits: Type.Array(
+      Type.Object({
+        oldText: Type.String({ description: "Exact text for one targeted replacement" }),
+        newText: Type.String({ description: "Replacement text for this targeted edit" }),
+      }),
+      { description: "One or more targeted replacements applied to the original file" },
+    ),
+  },
+  {},
+);
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new Error("Operation aborted");
@@ -66,7 +69,8 @@ export function createSandboxWriteDefinition(
   return defineTool({
     name: "write",
     label: "write",
-    description: "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+    description:
+      "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
     promptSnippet: "Create or overwrite files",
     promptGuidelines: ["Use write only for new files or complete rewrites."],
     parameters: writeSchema,
@@ -93,9 +97,13 @@ export function createSandboxWriteDefinition(
 }
 
 function isSingleEdit(value: unknown): value is EditReplacementInput {
-  return typeof value === "object" && value !== null && !Array.isArray(value) &&
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
     typeof (value as EditReplacementInput).oldText === "string" &&
-    typeof (value as EditReplacementInput).newText === "string";
+    typeof (value as EditReplacementInput).newText === "string"
+  );
 }
 
 type EditInput = Static<typeof editSchema>;
@@ -131,7 +139,8 @@ export function createSandboxEditDefinition(
   return defineTool<typeof editSchema, EditToolDetails | undefined>({
     name: "edit",
     label: "edit",
-    description: "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file.",
+    description:
+      "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file.",
     promptSnippet: "Make precise file edits with exact text replacement",
     promptGuidelines: [
       "Use edit for targeted changes. Batch changes to one file in a single call.",
@@ -154,48 +163,55 @@ export function createSandboxEditDefinition(
           candidate,
           guestPath: toGuestPath(candidate.absolutePath, mounts),
         }));
-        return withLexicalMutationQueues(guestCandidates.map(({ guestPath }) => guestPath), async () => {
-        throwIfAborted(signal);
-        let selected: (typeof guestCandidates)[number] | undefined;
-        let absence: unknown;
-        for (const candidate of guestCandidates) {
-          try {
-            await operations.access(candidate.guestPath);
-            selected = candidate;
-            break;
-          } catch (error) {
-            if (errorCode(error) === "ENOENT") {
-              absence ??= error;
-              continue;
+        return withLexicalMutationQueues(
+          guestCandidates.map(({ guestPath }) => guestPath),
+          async () => {
+            throwIfAborted(signal);
+            let selected: (typeof guestCandidates)[number] | undefined;
+            let absence: unknown;
+            for (const candidate of guestCandidates) {
+              try {
+                await operations.access(candidate.guestPath);
+                selected = candidate;
+                break;
+              } catch (error) {
+                if (errorCode(error) === "ENOENT") {
+                  absence ??= error;
+                  continue;
+                }
+                throw new Error(`Could not edit file: ${candidate.candidate.spelling}. ${errorText(error)}`, {
+                  cause: error,
+                });
+              }
             }
-            throw new Error(`Could not edit file: ${candidate.candidate.spelling}. ${errorText(error)}`, { cause: error });
-          }
-        }
-        throwIfAborted(signal);
-        if (!selected) {
-          if (absence instanceof Error) throw absence;
-          throw new Error(`Could not edit file: ${input.path}. No such file.`);
-        }
+            throwIfAborted(signal);
+            if (!selected) {
+              if (absence instanceof Error) throw absence;
+              throw new Error(`Could not edit file: ${input.path}. No such file.`);
+            }
 
-        const buffer = await operations.readFile(selected.guestPath);
-        const rawContent = buffer.toString("utf8");
-        throwIfAborted(signal);
-        const bom = rawContent.startsWith("\uFEFF") ? "\uFEFF" : "";
-        const content = bom ? rawContent.slice(1) : rawContent;
-        const applied = applyExactEdits(content, input.edits, selected.candidate.spelling);
-        const finalContent = bom + applyReplacementsToOriginal(content, applied.replacements);
-        const details = makeEditDetails(selected.candidate.spelling, applied);
-        throwIfAborted(signal);
-        await operations.writeFile(selected.guestPath, finalContent);
-        throwIfAborted(signal);
-        return {
-          content: [{
-            type: "text" as const,
-            text: `Successfully replaced ${input.edits.length} block(s) in ${selected.candidate.spelling}.`,
-          }],
-          details,
-        };
-        });
+            const buffer = await operations.readFile(selected.guestPath);
+            const rawContent = buffer.toString("utf8");
+            throwIfAborted(signal);
+            const bom = rawContent.startsWith("\uFEFF") ? "\uFEFF" : "";
+            const content = bom ? rawContent.slice(1) : rawContent;
+            const applied = applyExactEdits(content, input.edits, selected.candidate.spelling);
+            const finalContent = bom + applyReplacementsToOriginal(content, applied.replacements);
+            const details = makeEditDetails(selected.candidate.spelling, applied);
+            throwIfAborted(signal);
+            await operations.writeFile(selected.guestPath, finalContent);
+            throwIfAborted(signal);
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: `Successfully replaced ${input.edits.length} block(s) in ${selected.candidate.spelling}.`,
+                },
+              ],
+              details,
+            };
+          },
+        );
       });
     },
     // Display-only: the built-in edit preview reads host files and is unsafe here.
@@ -204,7 +220,10 @@ export function createSandboxEditDefinition(
     },
     renderResult(result, _options, theme, context) {
       if (context.isError) {
-        const output = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+        const output = result.content
+          .filter((block) => block.type === "text")
+          .map((block) => block.text)
+          .join("\n");
         return new Text(output ? theme.fg("error", output) : "", context.outputPad, 0);
       }
       const diff = result.details?.diff;

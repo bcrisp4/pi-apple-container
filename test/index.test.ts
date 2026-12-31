@@ -9,7 +9,9 @@ it("latches invalid configuration for later tool and user_bash calls", async () 
   const pi = createHarness({ "sandbox-cpus": "0" });
   await expect(pi.handlers.get("session_start")!({}, pi.context)).rejects.toThrow(/positive integer/);
   const read = pi.tools.get("read")!;
-  await expect(read.execute("call", { path: "file.txt" }, undefined, undefined, pi.context)).rejects.toThrow(/positive integer/);
+  await expect(read.execute("call", { path: "file.txt" }, undefined, undefined, pi.context)).rejects.toThrow(
+    /positive integer/,
+  );
   const shell: BashOperations = pi.handlers.get("user_bash")!({}, pi.context).operations;
   await expect(shell.exec("pwd", pi.context.cwd, { onData: () => {} })).rejects.toThrow(/positive integer/);
 });
@@ -20,8 +22,16 @@ it("loads the package through Pi's CLI and refuses user commands after invalid s
     cliPath: path.resolve("node_modules/.bin/pi"),
     cwd: root,
     args: [
-      "--offline", "--no-session", "--agent-dir", path.join(root, "agent"), "--no-approve",
-      "--no-extensions", "-e", process.cwd(), "--sandbox-cpus", "0",
+      "--offline",
+      "--no-session",
+      "--agent-dir",
+      path.join(root, "agent"),
+      "--no-approve",
+      "--no-extensions",
+      "-e",
+      process.cwd(),
+      "--sandbox-cpus",
+      "0",
     ],
   });
   try {

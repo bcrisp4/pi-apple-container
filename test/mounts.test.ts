@@ -40,25 +40,29 @@ describe("mounts", () => {
   });
 
   it("selects nested mounts independently of order and path spelling", () => {
-    const segment = fc.string({ minLength: 1, maxLength: 16 })
+    const segment = fc
+      .string({ minLength: 1, maxLength: 16 })
       .filter((s) => s !== "." && s !== ".." && !s.includes("/") && !s.includes("\0"));
     const suffix = fc.array(segment, { maxLength: 5 });
-    return fc.assert(fc.property(segment, segment, suffix, (parent, child, parts) => {
-      const root = `/project/${parent}`;
-      const nested = `${root}/${child}`;
-      const { all } = createMountTable(host("/project"), [
-        { hostPath: host(root), guestPath: guestPath("/mnt/outer"), mode: "rw" },
-        { hostPath: host(nested), guestPath: guestPath("/mnt/inner"), mode: "ro" },
-      ]);
-      const file = path.join(nested, ...parts);
-      const expected = path.join("/mnt/inner", ...parts);
-      for (const mounts of [all, [...all].reverse()]) {
-        expect(toGuestPath(file, mounts)).toBe(expected);
-        expect(toGuestPath(pathToFileURL(file).href, mounts)).toBe(expected);
-        expect(toGuestPath(expected, mounts)).toBe(expected);
-        expect(toGuestPath(`${nested}/../${child}-sibling`, mounts)).toBe(`/mnt/outer/${child}-sibling`);
-      }
-    }), { numRuns: 200, seed: 20261231 });
+    return fc.assert(
+      fc.property(segment, segment, suffix, (parent, child, parts) => {
+        const root = `/project/${parent}`;
+        const nested = `${root}/${child}`;
+        const { all } = createMountTable(host("/project"), [
+          { hostPath: host(root), guestPath: guestPath("/mnt/outer"), mode: "rw" },
+          { hostPath: host(nested), guestPath: guestPath("/mnt/inner"), mode: "ro" },
+        ]);
+        const file = path.join(nested, ...parts);
+        const expected = path.join("/mnt/inner", ...parts);
+        for (const mounts of [all, [...all].reverse()]) {
+          expect(toGuestPath(file, mounts)).toBe(expected);
+          expect(toGuestPath(pathToFileURL(file).href, mounts)).toBe(expected);
+          expect(toGuestPath(expected, mounts)).toBe(expected);
+          expect(toGuestPath(`${nested}/../${child}-sibling`, mounts)).toBe(`/mnt/outer/${child}-sibling`);
+        }
+      }),
+      { numRuns: 200, seed: 20261231 },
+    );
   });
 
   it("resolves relative paths in the guest and is idempotent", () => {
@@ -83,10 +87,12 @@ describe("mounts", () => {
   });
 
   it("rejects duplicate extras even with different access modes", () => {
-    expect(() => createMountTable(host("/work"), [
-      { hostPath: host("/reference"), mode: "ro" },
-      { hostPath: host("/reference"), mode: "rw" },
-    ])).toThrow(/Duplicate mount/);
+    expect(() =>
+      createMountTable(host("/work"), [
+        { hostPath: host("/reference"), mode: "ro" },
+        { hostPath: host("/reference"), mode: "rw" },
+      ]),
+    ).toThrow(/Duplicate mount/);
   });
 
   it("assigns unique guest names for duplicate basenames", () => {

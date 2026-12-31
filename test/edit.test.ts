@@ -8,10 +8,14 @@ import {
 
 describe("edit logic", () => {
   it("applies disjoint edits against the original content", () => {
-    const applied = applyExactEdits("one\ntwo\nthree\n", [
-      { oldText: "one", newText: "ONE" },
-      { oldText: "three", newText: "THREE" },
-    ], "file.txt");
+    const applied = applyExactEdits(
+      "one\ntwo\nthree\n",
+      [
+        { oldText: "one", newText: "ONE" },
+        { oldText: "three", newText: "THREE" },
+      ],
+      "file.txt",
+    );
     expect(applied.newContent).toBe("ONE\ntwo\nTHREE\n");
     expect(applyReplacementsToOriginal("one\ntwo\nthree\n", applied.replacements)).toBe(applied.newContent);
   });
@@ -24,26 +28,40 @@ describe("edit logic", () => {
   it("rejects duplicate and overlapping edits", () => {
     expect(() => applyExactEdits("same same", [{ oldText: "same", newText: "x" }], "file.txt")).toThrow(/unique/);
     expect(() => applyExactEdits("ababa", [{ oldText: "aba", newText: "X" }], "test.txt")).toThrow(/unique/);
-    expect(() => applyExactEdits("abcdef", [
-      { oldText: "abc", newText: "x" },
-      { oldText: "bcd", newText: "y" },
-    ], "file.txt")).toThrow(/overlap/);
+    expect(() =>
+      applyExactEdits(
+        "abcdef",
+        [
+          { oldText: "abc", newText: "x" },
+          { oldText: "bcd", newText: "y" },
+        ],
+        "file.txt",
+      ),
+    ).toThrow(/overlap/);
   });
 
   it("provides lexical Unicode path fallbacks", () => {
     expect(readCandidates("report\u202ffinal.txt")[0]?.absolutePath).toBe("/workspace/report\u202ffinal.txt");
-    expect(readCandidates("report\u202ffinal.txt").some((candidate) => candidate.absolutePath === "/workspace/report final.txt")).toBe(true);
+    expect(
+      readCandidates("report\u202ffinal.txt").some(
+        (candidate) => candidate.absolutePath === "/workspace/report final.txt",
+      ),
+    ).toBe(true);
   });
 
   it("serializes mutations for the same lexical path", async () => {
     const events: string[] = [];
     let release: (() => void) | undefined;
     let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
     const first = withLexicalMutationQueues(["/workspace/a"], async () => {
       events.push("first-start");
       markStarted?.();
-      await new Promise<void>((resolve) => { release = resolve; });
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
       events.push("first-end");
     });
     const second = withLexicalMutationQueues(["/workspace/a"], async () => {

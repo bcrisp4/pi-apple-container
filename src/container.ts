@@ -83,9 +83,11 @@ export function containerMountArg(mount: Mount): string {
 
 /** Pure argv construction for INV-02 and INV-04. */
 export function buildRunArgs(options: RunArgsOptions): string[] {
-  if (!Number.isInteger(options.cpus) || options.cpus <= 0) throw new Error("Sandbox CPU count must be a positive integer");
+  if (!Number.isInteger(options.cpus) || options.cpus <= 0)
+    throw new Error("Sandbox CPU count must be a positive integer");
   if (!options.memory || options.memory.startsWith("-")) throw new Error("Sandbox memory must be a non-empty size");
-  if (!options.image || options.image.startsWith("-")) throw new Error("Sandbox image must be a non-empty image reference");
+  if (!options.image || options.image.startsWith("-"))
+    throw new Error("Sandbox image must be a non-empty image reference");
   if (options.name.startsWith("-")) throw new Error("Sandbox name must not be an option");
   const argv = [
     "run",
@@ -207,8 +209,10 @@ export class SandboxManager {
     } catch (error) {
       const detail = errorMessage(error);
       const message = detail.startsWith("Sandbox ") ? detail : `Sandbox startup failed: ${detail}`;
-      if (!await this.cleanupAfterFailure()) {
-        this.startupFailure = new Error(`${message}. Could not confirm cleanup of ${this.name}. Restart Pi to retry.`, { cause: error });
+      if (!(await this.cleanupAfterFailure())) {
+        this.startupFailure = new Error(`${message}. Could not confirm cleanup of ${this.name}. Restart Pi to retry.`, {
+          cause: error,
+        });
         this.transition("STOPPING");
         throw this.startupFailure;
       }
@@ -278,9 +282,11 @@ export class SandboxManager {
     // Avoid an unhandled rejection when shutdown cancels a recreation nobody awaits yet.
     recreation.catch(() => undefined);
     this.recreating = recreation;
-    void recreation.finally(() => {
-      if (this.recreating === recreation) this.recreating = undefined;
-    }).catch(() => undefined);
+    void recreation
+      .finally(() => {
+        if (this.recreating === recreation) this.recreating = undefined;
+      })
+      .catch(() => undefined);
     return recreation;
   }
 

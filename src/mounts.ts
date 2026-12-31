@@ -125,10 +125,7 @@ export function toGuestPath(inputPath: string, mounts: readonly Mount[]): GuestP
 }
 
 /** Build the validated mount table, including deterministic basename collision handling. */
-export function createMountTable(
-  workspaceHostPath: CanonicalHostDir,
-  extraInputs: readonly MountInput[],
-): MountTable {
+export function createMountTable(workspaceHostPath: CanonicalHostDir, extraInputs: readonly MountInput[]): MountTable {
   const workspace: Mount = {
     hostPath: workspaceHostPath,
     guestPath: guestPath("/workspace"),

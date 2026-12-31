@@ -46,7 +46,7 @@ npm ci --ignore-scripts
 just check
 ```
 
-`just check` runs ESLint, TypeScript and Vitest. To run only the tests or the type checker, use `just test` or `just typecheck`.
+`just check` runs Prettier, ESLint, TypeScript and Vitest. To run only the tests or the type checker, use `just test` or `just typecheck`. Use `npm run format` to format the TypeScript sources, tests and tool configuration.
 
 You don't need Apple Container installed or an inference provider configured in Pi to run these tests. They use the project's pinned Pi CLI, a local test server and temporary directories. CI runs the same checks on Node.js 22.19.0, 24 and 26.
 

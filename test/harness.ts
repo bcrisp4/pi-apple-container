@@ -38,7 +38,17 @@ export function createHarness(flags: Record<string, string> = {}) {
       theme: { fg: (_color: string, text: string) => text },
     },
   } as unknown as ExtensionCommandContext;
-  return { handlers, tools, commands, notifications, statuses, context, setIdle: (value: boolean) => { idle = value; } };
+  return {
+    handlers,
+    tools,
+    commands,
+    notifications,
+    statuses,
+    context,
+    setIdle: (value: boolean) => {
+      idle = value;
+    },
+  };
 }
 
 export async function runCommand(harness: ReturnType<typeof createHarness>, args: string): Promise<void> {

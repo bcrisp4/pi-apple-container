@@ -2,7 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildSystemPrompt, normalizeBuildSystemPromptOptions } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js";
+import {
+  buildSystemPrompt,
+  normalizeBuildSystemPromptOptions,
+} from "../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js";
 import { checkHostLookups } from "./renderer-check.ts";
 import { createHarness, fixtureCalls, runCommand } from "./harness.ts";
 import type { ContainerResult } from "../src/container.ts";
@@ -36,10 +39,13 @@ function ok(): ContainerResult {
 async function renderPrompt(harness: ReturnType<typeof createHarness>, forceSystemPrompt?: string) {
   const options = normalizeBuildSystemPromptOptions({ cwd: workspaceDir, appendSystemPrompt: "Project instructions" });
   if (forceSystemPrompt !== undefined) options.forceSystemPrompt = forceSystemPrompt;
-  const result = await harness.handlers.get("before_agent_start")!({
-    systemPrompt: buildSystemPrompt(options),
-    systemPromptOptions: options,
-  }, harness.context);
+  const result = await harness.handlers.get("before_agent_start")!(
+    {
+      systemPrompt: buildSystemPrompt(options),
+      systemPromptOptions: options,
+    },
+    harness.context,
+  );
   return result?.systemPrompt ?? buildSystemPrompt(options);
 }
 
@@ -197,12 +203,18 @@ describe("/sandbox mount and unmount", () => {
     await runCommand(harness, `mount ${otherDir}`);
     const write = harness.tools.get("write");
     await write?.execute("call", { path: `${otherDir}/new.txt`, content: "hi" }, undefined, undefined, harness.context);
-    const execCall = cliCalls().filter((argv) => argv[0] === "exec").at(-1) ?? [];
+    const execCall =
+      cliCalls()
+        .filter((argv) => argv[0] === "exec")
+        .at(-1) ?? [];
     expect(execCall).toContain("/mnt/other/new.txt");
 
     const read = harness.tools.get("read");
     await read?.execute("call", { path: `${otherDir}/new.txt` }, undefined, undefined, harness.context);
-    const readCall = cliCalls().filter((argv) => argv[0] === "exec").at(-1) ?? [];
+    const readCall =
+      cliCalls()
+        .filter((argv) => argv[0] === "exec")
+        .at(-1) ?? [];
     expect(readCall).toContain("/mnt/other/new.txt");
   });
 
@@ -280,7 +292,9 @@ describe("/sandbox mount and unmount", () => {
 
     // A tool call while IDLE fails closed because startup still fails.
     const read = harness.tools.get("read");
-    await expect(read?.execute("call", { path: "file.txt" }, undefined, undefined, harness.context)).rejects.toThrow(/sandbox/i);
+    await expect(read?.execute("call", { path: "file.txt" }, undefined, undefined, harness.context)).rejects.toThrow(
+      /sandbox/i,
+    );
 
     failRun = false;
     const prompt = await renderPrompt(harness);
@@ -330,7 +344,11 @@ describe("/sandbox reset", () => {
     await runCommand(harness, "reset");
     expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
     expect(harness.notifications.at(-1)?.message).toMatch(/changed/i);
-    expect(cliCalls().slice(before).some((argv) => argv[0] === "rm")).toBe(false);
+    expect(
+      cliCalls()
+        .slice(before)
+        .some((argv) => argv[0] === "rm"),
+    ).toBe(false);
   });
 
   it("keeps retained mounts on their committed canonical paths when adding another", async () => {
@@ -461,7 +479,9 @@ describe("/sandbox during tool calls", () => {
     io.run.mockImplementation((argv: readonly string[]) => {
       const text = (argv as string[]).join(" ");
       if ((argv as string[])[0] === "exec" && text.includes("mkdir -p /mnt/data")) {
-        return new Promise<ContainerResult>((resolve) => { releaseMkdir = resolve; });
+        return new Promise<ContainerResult>((resolve) => {
+          releaseMkdir = resolve;
+        });
       }
       return Promise.resolve(ok());
     });
@@ -469,14 +489,24 @@ describe("/sandbox during tool calls", () => {
     await harness.handlers.get("session_start")?.({}, harness.context);
 
     const write = harness.tools.get("write");
-    const pending = write?.execute("call", { path: `${first}/f.txt`, content: "x" }, undefined, undefined, harness.context);
+    const pending = write?.execute(
+      "call",
+      { path: `${first}/f.txt`, content: "x" },
+      undefined,
+      undefined,
+      harness.context,
+    );
     await vi.waitFor(() => expect(releaseMkdir).toBeDefined());
     await runCommand(harness, `unmount ${first}`);
     expect(harness.notifications.at(-1)).toMatchObject({ type: "error" });
     expect(harness.notifications.at(-1)?.message).toMatch(/in progress/i);
     releaseMkdir?.(ok());
-    await expect(pending).resolves.toMatchObject({ content: [{ type: "text", text: `Successfully wrote to ${first}/f.txt` }] });
-    const execTexts = cliCalls().filter((argv) => argv[0] === "exec").map((argv) => argv.join(" "));
+    await expect(pending).resolves.toMatchObject({
+      content: [{ type: "text", text: `Successfully wrote to ${first}/f.txt` }],
+    });
+    const execTexts = cliCalls()
+      .filter((argv) => argv[0] === "exec")
+      .map((argv) => argv.join(" "));
     expect(execTexts.some((text) => text.endsWith(`/mnt/data/f.txt`))).toBe(true);
     expect(execTexts.some((text) => text.includes("/mnt/data-2/f.txt"))).toBe(false);
   });
@@ -488,7 +518,9 @@ describe("/sandbox during the bash shell probe", () => {
     io.run.mockImplementation((argv: readonly string[]) => {
       const text = (argv as string[]).join(" ");
       if ((argv as string[])[0] === "exec" && text.includes("command -v bash")) {
-        return new Promise<ContainerResult>((resolve) => { releaseProbe = resolve; });
+        return new Promise<ContainerResult>((resolve) => {
+          releaseProbe = resolve;
+        });
       }
       return Promise.resolve(ok());
     });
