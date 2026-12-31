@@ -4,10 +4,12 @@ set -euo pipefail
 # Exercise the publishing script without registry access or GitHub credentials.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+export RUNNER_TEMP="$tmp" GITHUB_OUTPUT="$tmp/outputs"
 export PATH="$tmp:$PATH" PUSH_LOG="$tmp/pushed"
 cat > "$tmp/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$PUSH_LOG"
+printf 'image: digest: sha256:%064d size: 10\n' 1
 EOF
 cat > "$tmp/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -38,6 +40,7 @@ RESPONSE='{"errors":[{"message":"forbidden"}],"data":{"repository":{"release":nu
 RESPONSE="$missing" GITHUB_EVENT_NAME=workflow_dispatch expect_blocked "manual tag run"
 
 RESPONSE="$missing" bash scripts/push-image.sh
+grep -qx "digest=sha256:$(printf '%064d' 1)" "$GITHUB_OUTPUT"
 diff -u <(printf 'push %s\n' example/image:v1.2.3 example/image:1.2) "$PUSH_LOG"
 
 GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=schedule TAGS=example/image:latest bash scripts/push-image.sh
