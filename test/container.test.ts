@@ -138,7 +138,32 @@ describe("SandboxManager", () => {
     expect(manager.getState()).toBe("IDLE");
   });
 
-  it("returns normal guest failures but rejects a killed sandbox", async () => {
+  it.each(["aborted", "timeout:2"])("preserves the running VM on %s", async (reason) => {
+    const { port } = fakePort(async ([command]) => {
+      if (command === "exec") throw new Error(reason);
+      return result();
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await expect(manager.exec(["sleep", "30"])).rejects.toThrow(new Error(reason));
+    expect(manager.getState()).toBe("RUNNING");
+  });
+
+  it.each([
+    [0, '[{"status":{"state":"stopped"}}]'],
+    [1, '[{"status":{"state":"running"}}]'],
+    [0, 'invalid JSON'],
+  ] as const)("rejects a failed command without a confirmed running VM (%i, %s)", async (exitCode, stdout) => {
+    const { port } = fakePort(async ([command]) => {
+      if (command === "exec") return result(1);
+      if (command === "inspect") return { ...result(exitCode), stdout: Buffer.from(stdout) };
+      return result();
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await expect(manager.exec(["false"])).rejects.toThrow(/not running/);
+    expect(manager.getState()).toBe("IDLE");
+  });
+
+  it("returns normal guest failures when the VM is running", async () => {
     const runningInspection = JSON.stringify([{ status: { state: "running" } }]);
     const { port } = fakePort(async (argv) => {
       if (argv[0] === "exec") return { ...result(1), stderr: new TextEncoder().encode("guest failed") };
@@ -386,6 +411,8 @@ describe("SandboxManager recreation", () => {
     const manager = new SandboxManager(managerOptions(port));
     await manager.ensureRunning();
     manager.beginStep();
+    manager.beginStep();
+    manager.endStep();
     await expect(manager.recreate([workspace, extra])).rejects.toThrow(/in progress/i);
     expect(calls.filter((args) => args[0] === "rm")).toHaveLength(0);
     manager.endStep();

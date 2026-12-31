@@ -78,6 +78,10 @@ Verify changes in a live Pi session with `pi --no-extensions -e <worktree-path>`
 2. Confirm host paths outside `/workspace` and explicit extra mounts stay unreachable.
 3. Confirm tool calls fail closed when the container or `container-apiserver` stops.
 
+### Optional mutation audit
+
+After significant mount or lifecycle changes, run `scripts/mutation-audit.sh`. It installs Stryker in a temporary copy and runs portable mount, manager and command tests. Review surviving changes for observable failures such as accepting a stopped VM or selecting the wrong mount. Add a regression test when the behaviour matters. The audit has no score gate.
+
 ## Pull requests
 
 1. Create a feature branch from `main`.
