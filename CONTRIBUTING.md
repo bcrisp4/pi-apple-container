@@ -80,7 +80,9 @@ Verify changes in a live Pi session with `pi --no-extensions -e <worktree-path>`
 
 ### Optional mutation audit
 
-After significant mount or lifecycle changes, run `scripts/mutation-audit.sh`. It installs Stryker in a temporary copy and runs portable mount, manager and command tests. Review surviving changes for observable failures such as accepting a stopped VM or selecting the wrong mount. Add a regression test when the behaviour matters. The audit has no score gate.
+Run `just mutation-audit` after changing mount or VM lifecycle logic. Stryker makes small changes to `src/mounts.ts` and `src/container.ts` and reruns the relevant portable tests. The script installs Stryker and writes a focused Vitest configuration in a temporary copy so your checkout and installed dependencies stay untouched.
+
+Review surviving changes for behaviour a caller could observe. For example, would the tests catch a mount path with a comma in a parent directory? Add a regression test for each real gap. CI runs those tests on every PR. The full audit is optional because it reruns tests hundreds of times. A score threshold can miss a single unsafe change and penalise changes that preserve behaviour.
 
 ## Pull requests
 

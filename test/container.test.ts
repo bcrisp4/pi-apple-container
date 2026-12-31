@@ -393,12 +393,15 @@ describe("SandboxManager recreation", () => {
     expect(calls.filter((args) => args[0] === "rm")).toHaveLength(3);
   });
 
-  it("rejects an invalid proposed mount without any CLI call", async () => {
+  it.each([
+    ["/a,b", "/mnt/a,b"],
+    ["/a,b/data", "/mnt/data"],
+  ])("rejects an invalid mount from %s before stopping the VM", async (source, target) => {
     const { port, calls } = fakePort();
     const manager = new SandboxManager(managerOptions(port));
     await manager.ensureRunning();
 
-    const comma: Mount = { hostPath: "/a,b" as CanonicalHostDir, guestPath: guestPath("/mnt/a,b"), mode: "ro" };
+    const comma: Mount = { hostPath: source as CanonicalHostDir, guestPath: guestPath(target), mode: "ro" };
     await expect(manager.recreate([workspace, comma])).rejects.toThrow(/comma/i);
     expect(manager.getState()).toBe("RUNNING");
     expect(manager.getMounts()).toEqual([workspace]);
