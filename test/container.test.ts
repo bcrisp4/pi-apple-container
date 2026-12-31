@@ -84,6 +84,30 @@ describe("SandboxManager", () => {
     await expect(manager.exec(["/bin/true"])).rejects.toThrow();
   });
 
+  it.each(["device busy", "service not found"])("blocks startup until shutdown confirms cleanup after %s", async (failure) => {
+    let partialVm = false;
+    let busy = true;
+    const { port } = fakePort(async ([command]) => {
+      if (command === "run") {
+        partialVm = true;
+        return result(1);
+      }
+      if (command === "rm") {
+        if (busy) return { ...result(1), stderr: Buffer.from(failure) };
+        partialVm = false;
+      }
+      return result();
+    });
+    const manager = new SandboxManager(managerOptions(port));
+    await expect(manager.ensureRunning()).rejects.toThrow(/startup failed/);
+    expect(manager.getState()).toBe("STOPPING");
+    await expect(manager.exec(["true"])).rejects.toThrow(/cleanup/i);
+    busy = false;
+    await manager.shutdown();
+    expect(partialVm).toBe(false);
+    expect(manager.getState()).toBe("IDLE");
+  });
+
   it("can restart after shutdown during a failed start", async () => {
     let resolveStart: ((value: ContainerResult) => void) | undefined;
     let failFirstStart = true;
@@ -210,7 +234,7 @@ describe("SandboxManager recreation", () => {
 
   it("returns to IDLE when the old container is already gone", async () => {
     const { port, calls } = fakePort(async (argv) => {
-      if (argv[0] === "rm") return { ...result(1), stderr: new TextEncoder().encode('notFound: "container not found"') };
+      if (argv[0] === "rm") return { ...result(1), stderr: new TextEncoder().encode('notFound: "container with ID pi-sandbox-test not found"') };
       return result();
     });
     const manager = new SandboxManager(managerOptions(port));

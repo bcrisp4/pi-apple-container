@@ -4,7 +4,6 @@ import type {
   BashOperations,
   EditOperations,
   ExtensionAPI,
-  ExtensionCommandContext,
   ExtensionContext,
   ReadOperations,
   WriteOperations,
@@ -123,8 +122,7 @@ export default function (pi: ExtensionAPI) {
       const mounts = await validateMountTable(localCwd, specs, homeDir);
       if (configurationError !== undefined) throw configurationError;
       const port = new ContainerCliPort();
-      let sandbox: SandboxManager;
-      sandbox = new SandboxManager({
+      const sandbox = new SandboxManager({
         name: `pi-sandbox-${randomUUID().slice(0, 8)}`,
         image: config.image,
         cpus: config.cpus,
@@ -277,6 +275,7 @@ export default function (pi: ExtensionAPI) {
       const mountSection = mounts ? `\n\n<sandbox_mounts>\n${mounts}\n</sandbox_mounts>` : "";
       return { systemPrompt: `${prompt}\n\n${guestCwd}\n\n<sandbox>\n${sandbox}\n</sandbox>${mountSection}` };
     }
+    return undefined;
   });
 
   function notify(context: ExtensionContext, message: string, type: "info" | "warning" | "error" = "info"): void {
@@ -291,7 +290,7 @@ export default function (pi: ExtensionAPI) {
 
   async function describeStatus(): Promise<string> {
     const { sandbox, mounts } = assertSessionReady();
-    const state = await sandbox.inspectState() ?? sandbox.getState();
+    const state = await sandbox.inspectState() ?? "unknown (inspection unavailable)";
     const lines = [
       `Container: ${sandbox.name}`,
       `State: ${state}`,

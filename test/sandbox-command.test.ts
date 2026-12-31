@@ -120,6 +120,10 @@ describe("/sandbox status", () => {
     state = "stopped";
     await runCommand(harness, "status");
     expect(harness.notifications.at(-1)?.message).toContain("State: stopped");
+
+    io.run.mockRejectedValueOnce(new Error("container-apiserver unavailable"));
+    await runCommand(harness, "status");
+    expect(harness.notifications.at(-1)?.message).toContain("State: unknown");
   });
 
   it("prints usage for unknown and missing subcommands", async () => {

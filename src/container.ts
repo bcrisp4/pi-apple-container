@@ -50,9 +50,9 @@ function resultError(result: ContainerResult, action: string): Error {
   return new Error(`Sandbox ${action} failed: ${detail}`);
 }
 
-function isNotFoundResult(result: ContainerResult): boolean {
+function isMissingContainer(result: ContainerResult, name: string): boolean {
   const detail = `${new TextDecoder().decode(result.stdout)}\n${new TextDecoder().decode(result.stderr)}`.toLowerCase();
-  return detail.includes("notfound") || detail.includes("not found");
+  return detail.includes("container not found") || detail.includes(`container with id ${name.toLowerCase()} not found`);
 }
 
 function isRunningInspection(result: ContainerResult): boolean {
@@ -123,6 +123,7 @@ export class SandboxManager {
   private state: SandboxState = "IDLE";
   private starting: Promise<string> | undefined;
   private stopping: Promise<void> | undefined;
+  private startupFailure: Error | undefined;
   private recreating: Promise<string> | undefined;
   private mounts: readonly Mount[];
   private activeSteps = 0;
@@ -166,6 +167,7 @@ export class SandboxManager {
   }
 
   private transition(state: SandboxState): void {
+    if (state === "IDLE") this.startupFailure = undefined;
     this.state = state;
     this.options.onStateChange?.(state);
   }
@@ -182,7 +184,7 @@ export class SandboxManager {
         : Promise.reject(new Error("Sandbox is starting; tool execution is unavailable"));
     }
     if (this.state === "STOPPING") {
-      return Promise.reject(new Error("Sandbox is stopping; tool execution is unavailable"));
+      return Promise.reject(this.startupFailure ?? new Error("Sandbox is stopping; tool execution is unavailable"));
     }
 
     this.transition("STARTING");
@@ -199,14 +201,14 @@ export class SandboxManager {
       this.transition("RUNNING");
       return this.name;
     } catch (error) {
-      try {
-        await this.options.port.run(["rm", "-f", this.name]);
-      } catch {
-        // Preserve the startup error; the next start will fail closed if cleanup is incomplete.
-      }
-      this.transition("IDLE");
       const detail = errorMessage(error);
       const message = detail.startsWith("Sandbox ") ? detail : `Sandbox startup failed: ${detail}`;
+      if (!await this.cleanupAfterFailure()) {
+        this.startupFailure = new Error(`${message}. Could not confirm cleanup of ${this.name}. Restart Pi to retry.`, { cause: error });
+        this.transition("STOPPING");
+        throw this.startupFailure;
+      }
+      this.transition("IDLE");
       throw new Error(message, { cause: error });
     } finally {
       this.starting = undefined;
@@ -289,7 +291,7 @@ export class SandboxManager {
     } catch (error) {
       throw new Error(`Sandbox recreation failed: ${errorMessage(error)}`, { cause: error });
     }
-    if (result.exitCode !== 0 && !isNotFoundResult(result)) {
+    if (result.exitCode !== 0 && !isMissingContainer(result, this.name)) {
       throw new Error(`Sandbox recreation failed: ${resultError(result, "recreate").message}`);
     }
   }
@@ -324,7 +326,7 @@ export class SandboxManager {
   private async cleanupAfterFailure(): Promise<boolean> {
     try {
       const result = await this.options.port.run(["rm", "-f", this.name]);
-      return result.exitCode === 0 || isNotFoundResult(result);
+      return result.exitCode === 0 || isMissingContainer(result, this.name);
     } catch {
       return false;
     }
@@ -362,7 +364,7 @@ export class SandboxManager {
       if (this.state === "RUNNING") this.transition("STOPPING");
       try {
         const result = await this.options.port.run(["rm", "-f", this.name]);
-        if (result.exitCode !== 0 && !isNotFoundResult(result)) throw resultError(result, "shutdown");
+        if (result.exitCode !== 0 && !isMissingContainer(result, this.name)) throw resultError(result, "shutdown");
         this.transition("IDLE");
       } catch (error) {
         // Keep STOPPING so a later shutdown can retry cleanup; tools remain fail-closed.
