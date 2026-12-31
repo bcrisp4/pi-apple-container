@@ -1,11 +1,17 @@
 # Contributing
 
-## Prerequisites
+## First check
 
-1. Use an Apple silicon Mac on macOS 26 or later.
-2. Install [Apple Container](https://github.com/apple/container) and start the service with `container system start`.
-3. Install [Pi](https://github.com/earendil-works/pi), Node.js 22.19 or later, and [just](https://github.com/casey/just).
-4. Install [`hadolint`](https://github.com/hadolint/hadolint), `shellcheck`, and [uv](https://docs.astral.sh/uv/) to run workflow, script, and Dockerfile checks locally.
+With Node.js 22.19 or later and npm, run these commands from a clean checkout on Linux or macOS. The portable suite uses the pinned Pi CLI, a loopback provider and temporary directories. It needs no Apple Container service or provider account.
+
+```sh
+npm ci --ignore-scripts
+npm run check
+```
+
+CI runs these commands on Node 22.19.0, 24 and 26. The install skips dependency lifecycle scripts. `npm run check` runs ESLint, TypeScript and Vitest. With [just](https://github.com/casey/just) installed, `just check` runs the same checks.
+
+For live testing use an Apple silicon Mac running macOS 26 or later. Install [Pi](https://github.com/earendil-works/pi) and [Apple Container](https://github.com/apple/container), then start the service with `container system start`.
 
 ## Project layout
 
@@ -39,7 +45,7 @@ Work in a feature branch and Git worktree under `.agents/worktrees/<task>/`. Dir
 
 ## Local checks
 
-Run all checks that apply before you open a pull request. CI runs the same checks.
+For changes to the image, shell scripts or workflows, run the relevant checks with [hadolint](https://github.com/hadolint/hadolint), ShellCheck and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 hadolint Dockerfile
@@ -48,7 +54,12 @@ uvx zizmor .github/workflows
 uvx --from actionlint-py actionlint
 ```
 
-Run `npm ci` and `just check` for lint, typechecking and unit tests.
+## Upgrading Pi
+
+1. Update the exact Pi development versions together and regenerate the lockfile with npm. Keep [Pi-provided packages](https://pi.dev/docs/latest/packages) in `peerDependencies` with `"*"` so Pi supplies them at runtime.
+2. Check the installed SDK's tool factories and renderers against [INV-09](docs/invariants.md#inv-09-symlink-boundary-safety). The tests import two internal SDK modules for prompt and renderer checks. Review any changes to those imports.
+3. Run `npm run check` and `just integration`. The [CLI test](test/index.test.ts) loads the package by directory, the [provider test](test/provider-prompt.test.ts) checks what the model receives and the [renderer check](test/renderer-check.ts) watches host filesystem calls.
+4. Verify a live session and update the tested Pi version in the README.
 
 ## Tests and verification
 

@@ -4,5 +4,4 @@
 
 ## Checks
 
-- [ ] Local checks pass (see `CONTRIBUTING.md`).
-- [ ] New or changed behaviour has tests or live verification in a Pi sandbox session.
+<!-- List checks run and any skipped coverage. For sandbox or Pi changes, include the relevant INV/CON IDs, Pi and container versions, and the live result. -->

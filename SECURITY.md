@@ -8,7 +8,7 @@ Include the version, reproduction steps, and security impact. You will receive a
 
 ## Supported versions
 
-The latest release receives security fixes.
+Security fixes land on `main`. Until the first tagged release, use the latest commit on `main` and include the commit ID and Pi version in reports.
 
 ## Scope
 
