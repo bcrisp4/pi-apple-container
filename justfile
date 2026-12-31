@@ -14,3 +14,7 @@ build-image:
 
 integration:
     npm test -- --mode integration
+
+# Audit mount and lifecycle tests in a temporary checkout.
+mutation-audit:
+    scripts/mutation-audit.sh

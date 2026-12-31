@@ -78,14 +78,23 @@ describe("mounts", () => {
       { hostPath: "/work/relative", mode: "ro" },
       { hostPath: "/tmp", mode: "ro" },
     ]);
+    expect(() => parseMountSpecs("relative,,other", "/work", "/Users/ben")).toThrow(/non-empty/);
     expect(() => parseMountSpec("/tmp:invalid", "/work", "/Users/ben")).toThrow(/mode/);
+  });
+
+  it("rejects duplicate extras even with different access modes", () => {
+    expect(() => createMountTable(host("/work"), [
+      { hostPath: host("/reference"), mode: "ro" },
+      { hostPath: host("/reference"), mode: "rw" },
+    ])).toThrow(/Duplicate mount/);
   });
 
   it("assigns unique guest names for duplicate basenames", () => {
     const table = createMountTable(host("/work"), [
       { hostPath: host("/one/shared"), guestPath: undefined, mode: "ro" },
       { hostPath: host("/two/shared"), guestPath: undefined, mode: "rw" },
+      { hostPath: host("/three/shared"), mode: "ro" },
     ]);
-    expect(table.extras.map((mount) => mount.guestPath)).toEqual(["/mnt/shared", "/mnt/shared-2"]);
+    expect(table.extras.map((mount) => mount.guestPath)).toEqual(["/mnt/shared", "/mnt/shared-2", "/mnt/shared-3"]);
   });
 });
