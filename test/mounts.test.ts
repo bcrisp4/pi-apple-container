@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { canonicalMountDirectory } from "../src/io.ts";
 import {
@@ -35,6 +37,28 @@ describe("mounts", () => {
     expect(toGuestPath("/a/b/c/file.txt", table.all)).toBe("/mnt/c/file.txt");
     expect(toGuestPath("/a/app/file.txt", table.all)).toBe("/workspace/app/file.txt");
     expect(toGuestPath("/a/b-secrets/file.txt", table.all)).toBe("/workspace/b-secrets/file.txt");
+  });
+
+  it("selects nested mounts independently of order and path spelling", () => {
+    const segment = fc.string({ minLength: 1, maxLength: 16 })
+      .filter((s) => s !== "." && s !== ".." && !s.includes("/") && !s.includes("\0"));
+    const suffix = fc.array(segment, { maxLength: 5 });
+    return fc.assert(fc.property(segment, segment, suffix, (parent, child, parts) => {
+      const root = `/project/${parent}`;
+      const nested = `${root}/${child}`;
+      const { all } = createMountTable(host("/project"), [
+        { hostPath: host(root), guestPath: guestPath("/mnt/outer"), mode: "rw" },
+        { hostPath: host(nested), guestPath: guestPath("/mnt/inner"), mode: "ro" },
+      ]);
+      const file = path.join(nested, ...parts);
+      const expected = path.join("/mnt/inner", ...parts);
+      for (const mounts of [all, [...all].reverse()]) {
+        expect(toGuestPath(file, mounts)).toBe(expected);
+        expect(toGuestPath(pathToFileURL(file).href, mounts)).toBe(expected);
+        expect(toGuestPath(expected, mounts)).toBe(expected);
+        expect(toGuestPath(`${nested}/../${child}-sibling`, mounts)).toBe(`/mnt/outer/${child}-sibling`);
+      }
+    }), { numRuns: 200, seed: 20261231 });
   });
 
   it("resolves relative paths in the guest and is idempotent", () => {
