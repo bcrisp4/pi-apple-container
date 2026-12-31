@@ -108,14 +108,9 @@ jobs:
       - name: Push scanned image
         if: success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         env:
+          GH_TOKEN: ${{ github.token }}
           TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          # Push the exact local image tags that Trivy scanned; do not rebuild here.
-          while IFS= read -r tag; do
-            if [ -n "$tag" ]; then
-              docker push "$tag"
-            fi
-          done <<< "$TAGS"
+        run: bash scripts/push-image.sh
 
   release:
     name: Release extension
