@@ -35,7 +35,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Lint shell scripts
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh test/push-image.sh
+      - name: Test image publication guard
+        run: bash test/push-image.sh
 
   dockerfile:
     name: Dockerfile lint

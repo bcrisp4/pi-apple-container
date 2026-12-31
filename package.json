@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Run Pi file and shell tools in an ephemeral Apple Container VM.",
+  "files": ["src", "CHANGELOG.md", "SECURITY.md", "DESIGN.md", "CONTRIBUTING.md", "docs"],
   "pi": {
     "extensions": [
       "./src/index.ts"
