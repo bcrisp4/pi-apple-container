@@ -108,7 +108,7 @@ for all guestPath g under /workspace or /mnt/* (not colliding with a host mount 
 
 Verification:
 
-- [Path tests](../test/mounts.test.ts) cover nested mounts, sibling prefixes, relative paths, `..` segments and guest paths.
+- [Path tests](../test/mounts.test.ts) cover nested mounts, sibling prefixes, relative paths, `..` segments and guest paths. A seeded fast-check property compares nested paths, file URLs and guest paths in both mount orders.
 
 ### INV-06: Injection-free file transport
 
