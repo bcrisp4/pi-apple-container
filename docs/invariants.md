@@ -20,7 +20,8 @@ for all op in {read, write, edit, bash, user_bash}:
 
 Verification:
 
-- Fault-injection tests with a missing `container` binary, a stopped `container-apiserver`, a nonexistent image, and a killed sandbox container.
+- [Portable tests](../test/sandbox-command.test.ts) simulate a missing CLI, an unavailable service and a missing image. [Pi CLI coverage](../test/index.test.ts) checks that an invalid flag blocks a user command even when the real package loader handles startup.
+- The [live suite](../test/sandbox.integration.ts) removes the VM during a session and exercises all five routes.
 - Lint rule that forbids imports of `createLocalBashOperations` in `src/`.
 
 ### INV-02: Mount surface minimality
@@ -38,7 +39,7 @@ for all m in argvMounts(containerRun):
 
 Verification:
 
-- Property-based tests (`fast-check`) over mount specs with files, symlinks, missing paths, `..` segments, and duplicate targets.
+- [Mount tests](../test/mounts.test.ts) check sensitive roots and symlink aliases. [Command tests](../test/sandbox-command.test.ts) check missing paths, files, duplicate targets and changed symlink destinations.
 - Unit assertions on the exact `container run` argument array.
 
 ### INV-03: Zero host credential and environment leakage
@@ -78,7 +79,7 @@ for all argv in containerRunInvocations:
 Verification:
 
 - Unit test on `container run` argument construction.
-- Integration test that checks `container inspect` output for a live sandbox.
+- The live suite checks the guest OS and working directory. The argument test covers resource and init flags.
 
 ### INV-05: Path translation soundness
 
@@ -107,7 +108,7 @@ for all guestPath g under /workspace or /mnt/* (not colliding with a host mount 
 
 Verification:
 
-- Property-based tests (`fast-check`) over generated nested mounts (such as `/a`, `/a/b`, and `/a/b/c`), sibling prefix collisions (`/a/app` vs `/a/app-secrets`), `..` traversals, unmounted guest paths, and idempotence checks.
+- [Path tests](../test/mounts.test.ts) cover nested mounts, sibling prefixes, relative paths, `..` segments and guest paths.
 
 ### INV-06: Injection-free file transport
 
@@ -131,7 +132,7 @@ for all readable, writable regular file path p in ValidPosixPaths, payload b in 
 
 Verification:
 
-- Property-based text and binary round-trip tests on regular files with adversarial filenames (`-rf`, `$(touch /tmp/pwn)`, quotes, spaces, backticks) and payloads over 1 MiB.
+- [Operation tests](../test/operations.test.ts) check argv boundaries and bytes sent to the executor. The live suite writes over 1 MiB of UTF-8 to a filename containing shell punctuation, compares the mounted file and reads its last line through Pi.
 
 ### INV-07: Complete guest process-group cancellation
 
@@ -147,11 +148,11 @@ after bash.exec() rejects with "aborted" or "timeout:<N>":
 
 Verification:
 
-- Live Apple Container test that spawns child processes (`sleep 60 & sleep 61 & wait`), triggers abort or timeout, and verifies zero surviving guest processes in `ps`.
+- Live Apple Container test that spawns child processes (`sleep 60 & sleep 61 & wait`), triggers abort or timeout, and checks that the recorded PIDs are absent from `/proc` and the tracking files are gone.
 
 ### INV-08: Lifecycle state machine and single-flight start
 
-`SandboxManager` follows one finite state machine with these allowed transitions: `IDLE -> STARTING`, `STARTING -> RUNNING`, `STARTING -> IDLE` (on startup failure, after cleanup of any partial container), `RUNNING -> STOPPING`, and `STOPPING -> IDLE`. Each Pi session allocates a unique container name (`pi-sandbox-<id>`). Concurrent `ensureRunning()` calls coalesce onto one startup promise so one session never creates two VMs. `shutdown()` is idempotent and deletes the container.
+Each Pi session allocates a unique container name (`pi-sandbox-<id>`). Concurrent `ensureRunning()` calls share one startup promise. A failed start returns to `IDLE` only after confirmed removal or absence. If cleanup is uncertain, the manager stays in `STOPPING`, blocks tool execution and lets `shutdown()` retry removal.
 
 Formal predicate:
 
@@ -160,6 +161,7 @@ allowedTransitions = {
   (IDLE, STARTING),
   (STARTING, RUNNING),
   (STARTING, IDLE),
+  (STARTING, STOPPING),
   (RUNNING, STOPPING),
   (STOPPING, IDLE)
 }
@@ -169,8 +171,9 @@ at all times: activeContainerCount(manager) <= 1
 for N concurrent ensureRunning() calls from IDLE:
   containerRunCallCount <= 1
 
-after a failed start or recreate:
-  state == IDLE and containerExists(failedContainerId) == false
+after a failed start or replacement startup:
+  (state == IDLE and containerExists(failedContainerId) == false)
+  or (state == STOPPING and toolExecutionBlocked)
 
 after shutdown() resolves:
   state == IDLE
@@ -180,8 +183,8 @@ after shutdown() resolves:
 
 Verification:
 
-- Model-based state-machine tests (`fast-check` `fc.asyncModelRun`) with randomized concurrent `ensureRunning`, `exec`, `mount`, `unmount`, `reset`, `shutdown`, and injected faults.
-- Live Apple Container test that verifies `container inspect <id>` fails after `shutdown()`.
+- [Lifecycle tests](../test/container.test.ts) control the completion of concurrent starts, removals, replacements and shutdowns, including cleanup failures.
+- The live suite checks that `container list --all` contains the VM before shutdown and omits it afterwards.
 
 ### INV-09: Symlink boundary safety
 
@@ -206,10 +209,10 @@ for all tool invocations and renders op in {read, write, edit, bash, user_bash}:
 
 Verification:
 
-- Lint rule that forbids `node:fs` and `node:fs/promises` imports inside `operations.ts` and `toGuestPath()`, and forbids `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` imports in `src/`.
+- [ESLint](../eslint.config.mjs) restricts filesystem and child process module references to `io.ts` and forbids the host tool helpers throughout `src/`.
 - Full-stack instrumentation tests that spy on `node:fs` and `node:fs/promises` (`realpath`, `stat`, `lstat`, `access`, `open`, `readFile`, `writeFile`) across complete `execute()` calls and `renderCall` / `renderResult` calls with completed arguments (after async preview tasks settle) for `read`, `write`, `edit`, `bash`, and `user_bash` and assert zero host path lookups.
 - Unit tests for host symlink mounts (directory target, file target, broken link).
-- Live Apple Container test that creates a symlink inside `/workspace` to host `~/.ssh` or `/etc/hosts` and verifies host data stays unreachable.
+- A live test points a workspace symlink at a temporary host file outside the mounts and checks that guest reads fail.
 
 ## Module and interface contracts
 
@@ -227,7 +230,7 @@ Extra mount specs use `<host-path>[:ro|:rw]`, expand leading `~`, resolve relati
 
 ### CON-04: Mount recreation consistency
 
-`/sandbox mount`, `/sandbox unmount`, and `/sandbox reset` delete the old container and start a replacement container with the proposed mount list. A mount list change commits when the replacement container reaches `RUNNING`. Each successful command updates the footer status and notifies the user that container-local state outside mounted directories resets. If replacement startup fails, the manager reverts to the previous committed mount list, transitions `STARTING -> IDLE` under `INV-08`, and returns an error. The next `ensureRunning()` uses the previous committed mount list, and any tool call while `IDLE` fails closed if startup fails under `INV-01`.
+`/sandbox mount`, `/sandbox unmount`, and `/sandbox reset` delete the old container and start a replacement container with the proposed mount list. A mount list change commits when the replacement container reaches `RUNNING`. Each successful command updates the footer status and notifies the user that container-local state outside mounted directories resets. If replacement startup fails, the manager reverts to the previous committed mount list, reports the error and follows the cleanup rules in `INV-08`. Once `IDLE`, the next `ensureRunning()` uses the previous committed mount list.
 
 ### CON-05: System prompt accuracy
 
@@ -239,12 +242,11 @@ For any user-supplied `--sandbox-image`, the extension never assumes a `dev` use
 
 ## Verification stack
 
-| Layer | Tool | Targets | Runs in |
-| --- | --- | --- | --- |
-| Compile-time types | TypeScript `strict` + branded types (`CanonicalHostDir`, `GuestPath`, `ValidatedMount`) | `INV-02`, `INV-05`, `INV-09` | CI and local |
-| Static import rules | Linter restricted-import rules (`node:fs` banned in `operations.ts`, `createLocalBashOperations`, `createWriteTool*`, `createEditTool*`, and `withFileMutationQueue*` banned in `src/`) | `INV-01`, `INV-09` | CI and local |
-| [Provider request test](../test/provider-prompt.test.ts) | A real Pi session sends three turns to a loopback model endpoint. Check for host paths in complete requests, identical prompts on unchanged turns and a stable prefix after unmount. | `CON-05` | CI and local |
-| Full-stack `fs` spy tests | End-to-end tool `execute()` and `renderCall` / `renderResult` tests (with completed args and async settle) with spies on `node:fs` and `node:fs/promises` across `read`, `write`, `edit`, `bash`, and `user_bash` | `INV-01`, `INV-09` | CI and local |
-| Property-based and model-based tests | `fast-check` (pure properties + `fc.asyncModelRun`) | `INV-02`, `INV-05`, `INV-06`, `INV-08`, `CON-03`, `CON-04` | CI and local |
-| Live VM integration tests | Real Apple `container` CLI against `ubuntu:26.04` and minimal custom images | `INV-01`, `INV-03`, `INV-04`, `INV-07`, `INV-09`, `CON-01`, `CON-02`, `CON-06` | Local macOS Apple silicon |
-| Selective mutation audit (post-Milestone 1) | `StrykerJS` scoped to `mounts.ts` and `container.ts` | Boundary logic regression audit | Local / periodic |
+| Command | Evidence | Where |
+| --- | --- | --- |
+| `npm run lint` | [ESLint](../eslint.config.mjs) checks promise handling, host I/O boundaries and Pi helpers. | CI and local |
+| `npm run typecheck` | [Strict TypeScript](../tsconfig.json), including branded host and guest paths. | CI and local |
+| `npm test` | Vitest examples, simulated CLI failures, the real Pi CLI with invalid configuration, [renderers](../test/renderer-check.ts) and [requests to a loopback provider](../test/provider-prompt.test.ts). | CI and local |
+| `just integration` | [Live VM tests](../test/sandbox.integration.ts) use Apple Container and the published default image. | Local Apple silicon Mac |
+
+The tests exercise specific cases. They do not exhaust concurrent schedules or cover arbitrary custom images. Verify custom image compatibility separately against `CON-06`.

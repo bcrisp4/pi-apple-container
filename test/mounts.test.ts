@@ -1,4 +1,8 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { canonicalMountDirectory } from "../src/io.ts";
 import {
   createMountTable,
   guestPath,
@@ -11,6 +15,17 @@ import {
 const host = (value: string) => value as CanonicalHostDir;
 
 describe("mounts", () => {
+  it("refuses sensitive mount roots even through a symlink", async ({ onTestFinished }) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-home-"));
+    onTestFinished(() => fs.rmSync(home, { recursive: true, force: true }));
+    for (const dir of [".ssh", ".pi"]) fs.mkdirSync(path.join(home, dir));
+    const alias = path.join(home, "alias");
+    fs.symlinkSync(path.join(home, ".ssh"), alias);
+    for (const source of ["/", home, path.join(home, ".pi"), alias]) {
+      await expect(canonicalMountDirectory(source, home)).rejects.toThrow(/sensitive host path/);
+    }
+  });
+
   it("uses the deepest mount and respects path segment boundaries", () => {
     const table = createMountTable(host("/a"), [
       { hostPath: host("/a/b"), guestPath: guestPath("/mnt/b"), mode: "ro" },

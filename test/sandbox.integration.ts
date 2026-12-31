@@ -69,6 +69,23 @@ describe("Apple Container", { timeout: 30000 }, () => {
     expect((await tool("bash", { command: "uname -s; pwd" })).content[0].text.trim()).toBe("Linux\n/workspace");
   });
 
+  it("writes a large UTF-8 file with literal shell punctuation in its name", async () => {
+    const file = "-notes 'draft' $USER.txt";
+    const content = "£".repeat(600_000) + "\nend";
+    await tool("write", { path: file, content });
+    expect(fs.readFileSync(path.join(workspace, file), "utf8")).toBe(content);
+    const result = await tool("read", { path: file, offset: 2 });
+    expect(result.content[0].text.trim()).toBe("end");
+  });
+
+  it("removes the session VM on shutdown", async () => {
+    const name = await containerName();
+    const list = () => execFileSync("container", ["list", "--all", "--format", "json"], { encoding: "utf8" });
+    expect(list()).toContain(name);
+    await pi.handlers.get("session_shutdown")!({}, pi.context);
+    expect(list()).not.toContain(name);
+  });
+
   it("recreates the VM with a read-only mount and preserves workspace files", async () => {
     const extra = path.join(root, "reference");
     fs.mkdirSync(extra);

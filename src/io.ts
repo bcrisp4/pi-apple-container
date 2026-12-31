@@ -77,15 +77,6 @@ export async function validateMountTable(
   return createMountTable(workspace, extras);
 }
 
-/** Host filesystem access is restricted to mount-root validation. */
-export async function validateMounts(
-  localCwd: string,
-  extraSpecs: readonly MountSpec[],
-  homeDir: string,
-): Promise<MountTable> {
-  return validateMountTable(localCwd, extraSpecs, homeDir);
-}
-
 // Do not inherit provider, SSH, Pi session, or other host credentials.
 const CONTAINER_ENV = {
   PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",

@@ -2,6 +2,8 @@
 
 Run Pi's `read`, `write`, `edit`, `bash`, `!` and `!!` in a disposable Linux VM on Apple silicon. Pi, its session history and provider authentication stay on macOS. Each session gets its own [Apple Container](https://github.com/apple/container) VM.
 
+Tested with Pi 1.12.0 and Apple Container CLI 1.8.0.
+
 ## Quick start
 
 You'll need an Apple silicon Mac running macOS 26 or later, [Apple Container](https://github.com/apple/container) and [Pi](https://github.com/earendil-works/pi).
@@ -15,7 +17,7 @@ You'll need an Apple silicon Mac running macOS 26 or later, [Apple Container](ht
 
 2. Run `pi` from your project directory as usual. Apple Container downloads the Ubuntu image from GHCR on first use. The first launch can take a few minutes.
 
-3. Look for `Sandbox:` in the footer. In Pi, `/sandbox status` shows the running VM and shared directories. Try `!uname -s; pwd; whoami`. The default image returns `Linux`, `/workspace` and `dev`.
+3. Try `!uname -s; pwd; whoami` in Pi. With the default image, you should see `Linux`, `/workspace` and `dev`. Run `/sandbox status` to see which directories you're sharing.
 
 The extension loads in future Pi sessions. To remove it, run `pi remove git:github.com/bcrisp4/pi-apple-container`.
 
@@ -57,8 +59,12 @@ Mount changes and resets are available between turns. Mount, unmount and reset r
 
 ## Troubleshooting
 
-If Pi doesn't recognise `/sandbox status`, the extension may not have loaded and tools may run on macOS. `pi list` shows installed packages. Once loaded, the extension reports sandbox failures without falling back to the host.
+If Pi doesn't recognise `/sandbox status`, the extension may not have loaded. Check `pi list` and Pi's startup messages. Without the extension, Pi's built-in tools run on macOS.
 
-If the VM fails to start, `container system status` checks the service. Running `container image pull ghcr.io/bcrisp4/pi-apple-container:latest` separately shows download errors and refreshes a cached image. After a forced Pi exit, `container list --all` shows any leftover VMs. You can remove a specific VM with `container rm -f <name>`.
+Once the extension loads, its tools report sandbox errors without falling back to macOS. If `/sandbox status` shows `unknown`, check the service with `container system status`.
+
+If startup fails and the extension cannot confirm cleanup, it blocks further commands. Restore the service and exit Pi to retry cleanup. Check `container list --all` for the reported name before starting a fresh session.
+
+Running `container image pull ghcr.io/bcrisp4/pi-apple-container:latest` separately shows download errors and refreshes a cached image. After a forced Pi exit, `container list --all` shows any leftover VMs. You can remove a specific VM with `container rm -f <name>`.
 
 See the [threat model](DESIGN.md#security), [security policy](SECURITY.md) and [contributor checks](CONTRIBUTING.md#tests-and-verification).
