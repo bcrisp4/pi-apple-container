@@ -67,7 +67,9 @@ export async function validateMountTable(
     const previous = retained[index];
     if (previous !== undefined) {
       if (previous.hostPath !== canonical) {
-        throw new Error(`Mount source changed since it was mounted: ${spec.hostPath} now resolves to ${canonical}, previously ${previous.hostPath}`);
+        throw new Error(
+          `Mount source changed since it was mounted: ${spec.hostPath} now resolves to ${canonical}, previously ${previous.hostPath}`,
+        );
       }
       extras.push({ hostPath: canonical, mode: spec.mode, guestPath: previous.guestPath });
     } else {

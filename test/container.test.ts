@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { SandboxManager, buildExecArgs, buildRunArgs, type ContainerPort, type ContainerResult } from "../src/container.ts";
+import {
+  SandboxManager,
+  buildExecArgs,
+  buildRunArgs,
+  type ContainerPort,
+  type ContainerResult,
+} from "../src/container.ts";
 import { guestPath, type CanonicalHostDir, type Mount } from "../src/mounts.ts";
 
 const workspace: Mount = {
@@ -45,9 +51,23 @@ function fakePort(implementation?: (argv: readonly string[]) => Promise<Containe
 
 describe("SandboxManager", () => {
   it("builds a minimal VM invocation without host environment forwarding", () => {
-    expect(buildRunArgs({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace] })).toEqual([
-      "run", "-d", "--init", "--name", "pi-sandbox-test", "--cpus", "4", "--memory", "4g",
-      "--mount", "type=bind,source=/work,target=/workspace", "ubuntu:26.04", "sleep", "infinity",
+    expect(
+      buildRunArgs({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace] }),
+    ).toEqual([
+      "run",
+      "-d",
+      "--init",
+      "--name",
+      "pi-sandbox-test",
+      "--cpus",
+      "4",
+      "--memory",
+      "4g",
+      "--mount",
+      "type=bind,source=/work,target=/workspace",
+      "ubuntu:26.04",
+      "sleep",
+      "infinity",
     ]);
   });
 
@@ -59,13 +79,23 @@ describe("SandboxManager", () => {
 
   it("enables exec stdin for binary file writes", () => {
     expect(buildExecArgs("pi-sandbox-test", ["cat"], { input: new Uint8Array([1]) })).toEqual([
-      "exec", "-i", "pi-sandbox-test", "cat",
+      "exec",
+      "-i",
+      "pi-sandbox-test",
+      "cat",
     ]);
   });
 
   it("coalesces concurrent starts and shuts down idempotently", async () => {
     const { port, calls } = fakePort();
-    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
+    const manager = new SandboxManager({
+      name: "pi-sandbox-test",
+      image: "ubuntu:26.04",
+      cpus: 4,
+      memory: "4g",
+      mounts: [workspace],
+      port,
+    });
     const names = await Promise.all([manager.ensureRunning(), manager.ensureRunning(), manager.ensureRunning()]);
     expect(names).toEqual(["pi-sandbox-test", "pi-sandbox-test", "pi-sandbox-test"]);
     expect(calls.filter((args) => args[0] === "run")).toHaveLength(1);
@@ -76,8 +106,15 @@ describe("SandboxManager", () => {
   });
 
   it("cleans up a partial container and fails closed after startup failure", async () => {
-    const { port, calls } = fakePort(async (argv) => argv[0] === "run" ? result(1) : result());
-    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
+    const { port, calls } = fakePort(async (argv) => (argv[0] === "run" ? result(1) : result()));
+    const manager = new SandboxManager({
+      name: "pi-sandbox-test",
+      image: "ubuntu:26.04",
+      cpus: 4,
+      memory: "4g",
+      mounts: [workspace],
+      port,
+    });
     await expect(manager.ensureRunning()).rejects.toThrow(/sandbox/i);
     expect(manager.getState()).toBe("IDLE");
     expect(calls.some((args) => args[0] === "rm")).toBe(true);
@@ -127,7 +164,14 @@ describe("SandboxManager", () => {
       }
       return Promise.resolve(result());
     });
-    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
+    const manager = new SandboxManager({
+      name: "pi-sandbox-test",
+      image: "ubuntu:26.04",
+      cpus: 4,
+      memory: "4g",
+      mounts: [workspace],
+      port,
+    });
     const starting = manager.ensureRunning();
     const stopping = manager.shutdown();
     resolveStart?.(result(1));
@@ -151,7 +195,7 @@ describe("SandboxManager", () => {
   it.each([
     [0, '[{"status":{"state":"stopped"}}]'],
     [1, '[{"status":{"state":"running"}}]'],
-    [0, 'invalid JSON'],
+    [0, "invalid JSON"],
   ] as const)("rejects a failed command without a confirmed running VM (%i, %s)", async (exitCode, stdout) => {
     const { port } = fakePort(async ([command]) => {
       if (command === "exec") return result(1);
@@ -170,17 +214,32 @@ describe("SandboxManager", () => {
       if (argv[0] === "inspect") return { ...result(), stdout: new TextEncoder().encode(runningInspection) };
       return result();
     });
-    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
+    const manager = new SandboxManager({
+      name: "pi-sandbox-test",
+      image: "ubuntu:26.04",
+      cpus: 4,
+      memory: "4g",
+      mounts: [workspace],
+      port,
+    });
     await expect(manager.exec(["/bin/false"])).resolves.toMatchObject({ exitCode: 1 });
   });
 
   it("fails closed and cleans up when the container is no longer running", async () => {
     const { port, calls } = fakePort(async (argv) => {
       if (argv[0] === "exec" || argv[0] === "inspect") return result(1);
-      if (argv[0] === "rm") return { ...result(1), stderr: new TextEncoder().encode("Error: container not found: pi-sandbox-test") };
+      if (argv[0] === "rm")
+        return { ...result(1), stderr: new TextEncoder().encode("Error: container not found: pi-sandbox-test") };
       return result();
     });
-    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
+    const manager = new SandboxManager({
+      name: "pi-sandbox-test",
+      image: "ubuntu:26.04",
+      cpus: 4,
+      memory: "4g",
+      mounts: [workspace],
+      port,
+    });
     await manager.ensureRunning();
     await expect(manager.exec(["/bin/true"])).rejects.toThrow(/not running/i);
     expect(manager.getState()).toBe("IDLE");
@@ -188,8 +247,17 @@ describe("SandboxManager", () => {
   });
 
   it("does not execute a command when the sandbox cannot start", async () => {
-    const { port, calls } = fakePort(async () => { throw new Error("container unavailable"); });
-    const manager = new SandboxManager({ name: "pi-sandbox-test", image: "ubuntu:26.04", cpus: 4, memory: "4g", mounts: [workspace], port });
+    const { port, calls } = fakePort(async () => {
+      throw new Error("container unavailable");
+    });
+    const manager = new SandboxManager({
+      name: "pi-sandbox-test",
+      image: "ubuntu:26.04",
+      cpus: 4,
+      memory: "4g",
+      mounts: [workspace],
+      port,
+    });
     await expect(manager.exec(["/bin/true"])).rejects.toThrow(/container unavailable|sandbox/i);
     expect(calls.filter((args) => args[0] === "exec")).toHaveLength(0);
   });
@@ -253,7 +321,8 @@ describe("SandboxManager recreation", () => {
 
   it("does not start a replacement when the old container cannot be deleted", async () => {
     const { port, calls } = fakePort(async (argv) =>
-      argv[0] === "rm" ? { ...result(1), stderr: new TextEncoder().encode("device busy") } : result());
+      argv[0] === "rm" ? { ...result(1), stderr: new TextEncoder().encode("device busy") } : result(),
+    );
     const manager = new SandboxManager(managerOptions(port));
     await manager.ensureRunning();
     await expect(manager.recreate([workspace, extra])).rejects.toThrow(/recreation failed/i);
@@ -266,7 +335,11 @@ describe("SandboxManager recreation", () => {
 
   it("returns to IDLE when the old container is already gone", async () => {
     const { port, calls } = fakePort(async (argv) => {
-      if (argv[0] === "rm") return { ...result(1), stderr: new TextEncoder().encode('notFound: "container with ID pi-sandbox-test not found"') };
+      if (argv[0] === "rm")
+        return {
+          ...result(1),
+          stderr: new TextEncoder().encode('notFound: "container with ID pi-sandbox-test not found"'),
+        };
       return result();
     });
     const manager = new SandboxManager(managerOptions(port));

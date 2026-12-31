@@ -1,9 +1,4 @@
-import type {
-  BashOperations,
-  EditOperations,
-  ReadOperations,
-  WriteOperations,
-} from "@earendil-works/pi-coding-agent";
+import type { BashOperations, EditOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
 import type { ContainerResult, ExecOptions } from "./container.ts";
 import { toGuestPath, type GuestPath, type Mount, type MountTable } from "./mounts.ts";
 
@@ -37,7 +32,8 @@ export interface BashCommandPlan {
 }
 
 const PGID_WRAPPER = 'printf "%s\\n" "$$" > "$1"; shift; exec "$@"';
-const CLEANUP_SCRIPT = 'if [ -r "$1" ]; then pgid=$(cat "$1"); kill -TERM "-$pgid" 2>/dev/null || true; kill -KILL "-$pgid" 2>/dev/null || true; fi; rm -f "$1"';
+const CLEANUP_SCRIPT =
+  'if [ -r "$1" ]; then pgid=$(cat "$1"); kill -TERM "-$pgid" 2>/dev/null || true; kill -KILL "-$pgid" 2>/dev/null || true; fi; rm -f "$1"';
 const decoder = new TextDecoder();
 
 function decode(bytes: Uint8Array): string {
@@ -53,7 +49,8 @@ function resultError(result: ContainerResult, action: string): Error & { code?: 
   const lower = detail.toLowerCase();
   let code = "EIO";
   if (lower.includes("no such file") || lower.includes("not found")) code = "ENOENT";
-  else if (lower.includes("permission denied") || lower.includes("read-only") || lower.includes("read only")) code = "EACCES";
+  else if (lower.includes("permission denied") || lower.includes("read-only") || lower.includes("read only"))
+    code = "EACCES";
   else if (lower.includes("is a directory")) code = "EISDIR";
   return Object.assign(new Error(`Sandbox ${action} failed: ${detail}`), { code });
 }
@@ -73,28 +70,39 @@ function imageMimeType(bytes: Uint8Array): string | null {
   return null;
 }
 
-function createAccess(executor: GuestExecutor, mounts: () => readonly Mount[], writable: boolean, inStep: <T>(fn: () => Promise<T>) => Promise<T>): (filePath: string) => Promise<void> {
-  return (filePath) => inStep(async () => {
-    const script = writable
-      ? 'if [ ! -e "$1" ]; then exit 2; elif [ ! -r "$1" ] || [ ! -w "$1" ]; then exit 3; fi'
-      : 'if [ ! -e "$1" ]; then exit 2; elif [ ! -r "$1" ]; then exit 3; fi';
-    const result = await executor.exec(["/bin/sh", "-c", script, "sh", toGuestPath(filePath, mounts())], {
-      cwd: "/workspace",
-      captureOutput: true,
+function createAccess(
+  executor: GuestExecutor,
+  mounts: () => readonly Mount[],
+  writable: boolean,
+  inStep: <T>(fn: () => Promise<T>) => Promise<T>,
+): (filePath: string) => Promise<void> {
+  return (filePath) =>
+    inStep(async () => {
+      const script = writable
+        ? 'if [ ! -e "$1" ]; then exit 2; elif [ ! -r "$1" ] || [ ! -w "$1" ]; then exit 3; fi'
+        : 'if [ ! -e "$1" ]; then exit 2; elif [ ! -r "$1" ]; then exit 3; fi';
+      const result = await executor.exec(["/bin/sh", "-c", script, "sh", toGuestPath(filePath, mounts())], {
+        cwd: "/workspace",
+        captureOutput: true,
+      });
+      if (result.exitCode === 2) throw codedError("ENOENT", `No such file: ${filePath}`);
+      if (result.exitCode === 3) throw codedError("EACCES", `Permission denied: ${filePath}`);
+      checkResult(result, "access");
     });
-    if (result.exitCode === 2) throw codedError("ENOENT", `No such file: ${filePath}`);
-    if (result.exitCode === 3) throw codedError("EACCES", `Permission denied: ${filePath}`);
-    checkResult(result, "access");
-  });
 }
 
-function createReadOperations(executor: GuestExecutor, mounts: () => readonly Mount[], inStep: <T>(fn: () => Promise<T>) => Promise<T>): ReadOperations {
+function createReadOperations(
+  executor: GuestExecutor,
+  mounts: () => readonly Mount[],
+  inStep: <T>(fn: () => Promise<T>) => Promise<T>,
+): ReadOperations {
   const guest = (filePath: string) => toGuestPath(filePath, mounts());
-  const readFile = (filePath: string): Promise<Buffer> => inStep(async () => {
-    const result = await executor.exec(["cat", guest(filePath)], { cwd: "/workspace", captureOutput: true });
-    checkResult(result, "read");
-    return Buffer.from(result.stdout);
-  });
+  const readFile = (filePath: string): Promise<Buffer> =>
+    inStep(async () => {
+      const result = await executor.exec(["cat", guest(filePath)], { cwd: "/workspace", captureOutput: true });
+      checkResult(result, "read");
+      return Buffer.from(result.stdout);
+    });
   return {
     readFile,
     access: createAccess(executor, mounts, false, inStep),
@@ -102,27 +110,37 @@ function createReadOperations(executor: GuestExecutor, mounts: () => readonly Mo
   };
 }
 
-function createWriteOperations(executor: GuestExecutor, mounts: () => readonly Mount[], inStep: <T>(fn: () => Promise<T>) => Promise<T>): WriteBytesOperations {
+function createWriteOperations(
+  executor: GuestExecutor,
+  mounts: () => readonly Mount[],
+  inStep: <T>(fn: () => Promise<T>) => Promise<T>,
+): WriteBytesOperations {
   const guest = (filePath: string) => toGuestPath(filePath, mounts());
-  const writeBytes = (filePath: string, content: Uint8Array): Promise<void> => inStep(async () => {
-    const result = await executor.exec(["/bin/sh", "-c", 'cat > "$1"', "sh", guest(filePath)], {
-      cwd: "/workspace",
-      input: content,
-      captureOutput: true,
+  const writeBytes = (filePath: string, content: Uint8Array): Promise<void> =>
+    inStep(async () => {
+      const result = await executor.exec(["/bin/sh", "-c", 'cat > "$1"', "sh", guest(filePath)], {
+        cwd: "/workspace",
+        input: content,
+        captureOutput: true,
+      });
+      checkResult(result, "write");
     });
-    checkResult(result, "write");
-  });
   return {
     writeBytes,
     writeFile: (filePath, content) => writeBytes(filePath, Buffer.from(content, "utf8")),
-    mkdir: (dirPath) => inStep(async () => {
-      const result = await executor.exec(["mkdir", "-p", guest(dirPath)], { cwd: "/workspace", captureOutput: true });
-      checkResult(result, "mkdir");
-    }),
+    mkdir: (dirPath) =>
+      inStep(async () => {
+        const result = await executor.exec(["mkdir", "-p", guest(dirPath)], { cwd: "/workspace", captureOutput: true });
+        checkResult(result, "mkdir");
+      }),
   };
 }
 
-function createEditOperations(executor: GuestExecutor, mounts: () => readonly Mount[], inStep: <T>(fn: () => Promise<T>) => Promise<T>): EditOperations {
+function createEditOperations(
+  executor: GuestExecutor,
+  mounts: () => readonly Mount[],
+  inStep: <T>(fn: () => Promise<T>) => Promise<T>,
+): EditOperations {
   const read = createReadOperations(executor, mounts, inStep);
   const write = createWriteOperations(executor, mounts, inStep);
   return {
@@ -206,7 +224,9 @@ function createBashOperations(
         } finally {
           // Cancellation cleanup is already in flight. Do not start a replacement just to clean up.
           if (completed) {
-            await executor.exec(["rm", "-f", pgidFile], { cwd: "/workspace", user: "0", captureOutput: true }).catch(() => undefined);
+            await executor
+              .exec(["rm", "-f", pgidFile], { cwd: "/workspace", user: "0", captureOutput: true })
+              .catch(() => undefined);
           }
         }
       });

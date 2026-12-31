@@ -61,7 +61,8 @@ export default function (pi: ExtensionAPI) {
     access: async (filePath) => (await initialize()).edit.access(filePath),
   };
   const lazyBash: BashOperations = {
-    exec: (command, cwd, options) => initialize().then((guestOperations) => guestOperations.bash.exec(command, cwd, options)),
+    exec: (command, cwd, options) =>
+      initialize().then((guestOperations) => guestOperations.bash.exec(command, cwd, options)),
   };
 
   // Register overrides immediately: a startup failure must never expose Pi's local tools.
@@ -79,7 +80,10 @@ export default function (pi: ExtensionAPI) {
       await session.start(context);
     } catch (error) {
       if (context.hasUI) {
-        context.ui.setStatus("sandbox", context.ui.theme.fg("error", `Sandbox: error (${error instanceof Error ? error.message : String(error)})`));
+        context.ui.setStatus(
+          "sandbox",
+          context.ui.theme.fg("error", `Sandbox: error (${error instanceof Error ? error.message : String(error)})`),
+        );
         context.ui.notify(error instanceof Error ? error.message : String(error), "error");
       }
       throw error;
@@ -136,7 +140,8 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     const addition = parseMountSpec(argument, active.localCwd, homedir());
-    if (addition.mode !== "ro" && addition.mode !== "rw") throw new Error(`Invalid mount mode "${String(addition.mode)}" in ${argument}`);
+    if (addition.mode !== "ro" && addition.mode !== "rw")
+      throw new Error(`Invalid mount mode "${String(addition.mode)}" in ${argument}`);
     const nextSpecs = [...active.specs, addition];
     const nextTable = await validateMountTable(active.localCwd, nextSpecs, homedir(), active.mounts.extras);
     const added = nextTable.extras.at(-1);

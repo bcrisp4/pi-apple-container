@@ -1,10 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  generateDiffString,
-  generateUnifiedPatch,
-  type EditToolDetails,
-} from "@earendil-works/pi-coding-agent";
+import { generateDiffString, generateUnifiedPatch, type EditToolDetails } from "@earendil-works/pi-coding-agent";
 
 export interface EditReplacementInput {
   readonly oldText: string;
@@ -92,25 +88,36 @@ export function applyExactEdits(
   displayPath: string,
 ): AppliedEdits {
   const normalizedContent = normalizeToLF(content);
-  const normalizedEdits = edits.map((edit) => ({ oldText: normalizeToLF(edit.oldText), newText: normalizeToLF(edit.newText) }));
+  const normalizedEdits = edits.map((edit) => ({
+    oldText: normalizeToLF(edit.oldText),
+    newText: normalizeToLF(edit.newText),
+  }));
   for (let index = 0; index < normalizedEdits.length; index++) {
     if (!normalizedEdits[index]?.oldText) {
-      throw new Error(normalizedEdits.length === 1 ? `oldText must not be empty in ${displayPath}.` : `edits[${index}].oldText must not be empty in ${displayPath}.`);
+      throw new Error(
+        normalizedEdits.length === 1
+          ? `oldText must not be empty in ${displayPath}.`
+          : `edits[${index}].oldText must not be empty in ${displayPath}.`,
+      );
     }
   }
 
   const matches = normalizedEdits.map((edit, editIndex) => {
     const matchIndex = normalizedContent.indexOf(edit.oldText);
     if (matchIndex === -1) {
-      throw new Error(normalizedEdits.length === 1
-        ? `Could not find the exact text in ${displayPath}. The old text must match exactly including all whitespace and newlines.`
-        : `Could not find edits[${editIndex}] in ${displayPath}. The oldText must match exactly including all whitespace and newlines.`);
+      throw new Error(
+        normalizedEdits.length === 1
+          ? `Could not find the exact text in ${displayPath}. The old text must match exactly including all whitespace and newlines.`
+          : `Could not find edits[${editIndex}] in ${displayPath}. The oldText must match exactly including all whitespace and newlines.`,
+      );
     }
     const occurrences = countOccurrences(normalizedContent, edit.oldText);
     if (occurrences > 1) {
-      throw new Error(normalizedEdits.length === 1
-        ? `Found ${occurrences} occurrences of the text in ${displayPath}. The text must be unique. Please provide more context to make it unique.`
-        : `Found ${occurrences} occurrences of edits[${editIndex}] in ${displayPath}. Each oldText must be unique.`);
+      throw new Error(
+        normalizedEdits.length === 1
+          ? `Found ${occurrences} occurrences of the text in ${displayPath}. The text must be unique. Please provide more context to make it unique.`
+          : `Found ${occurrences} occurrences of edits[${editIndex}] in ${displayPath}. Each oldText must be unique.`,
+      );
     }
     return { matchIndex, matchLength: edit.oldText.length, newText: edit.newText, editIndex };
   });
@@ -119,7 +126,9 @@ export function applyExactEdits(
     const previous = matches[index - 1];
     const current = matches[index];
     if (previous && current && previous.matchIndex + previous.matchLength > current.matchIndex) {
-      throw new Error(`edits[${previous.editIndex}] and edits[${current.editIndex}] overlap in ${displayPath}. Merge them into one edit or target disjoint regions.`);
+      throw new Error(
+        `edits[${previous.editIndex}] and edits[${current.editIndex}] overlap in ${displayPath}. Merge them into one edit or target disjoint regions.`,
+      );
     }
   }
 
@@ -128,12 +137,17 @@ export function applyExactEdits(
   for (let index = replacements.length - 1; index >= 0; index--) {
     const replacement = replacements[index];
     if (!replacement) continue;
-    newContent = newContent.slice(0, replacement.matchIndex) + replacement.newText + newContent.slice(replacement.matchIndex + replacement.matchLength);
+    newContent =
+      newContent.slice(0, replacement.matchIndex) +
+      replacement.newText +
+      newContent.slice(replacement.matchIndex + replacement.matchLength);
   }
   if (newContent === normalizedContent) {
-    throw new Error(normalizedEdits.length === 1
-      ? `No changes made to ${displayPath}. The replacement produced identical content.`
-      : `No changes made to ${displayPath}. The replacements produced identical content.`);
+    throw new Error(
+      normalizedEdits.length === 1
+        ? `No changes made to ${displayPath}. The replacement produced identical content.`
+        : `No changes made to ${displayPath}. The replacements produced identical content.`,
+    );
   }
   return { baseContent: normalizedContent, newContent, replacements };
 }
@@ -208,7 +222,10 @@ export async function withLexicalMutationQueues<T>(filePaths: readonly string[],
     for (const key of keys) mutationQueues.set(key, chainedQueue);
     return { currentQueue, chainedQueue };
   });
-  registrationQueue = registration.then(() => undefined, () => undefined);
+  registrationQueue = registration.then(
+    () => undefined,
+    () => undefined,
+  );
   const { currentQueue, chainedQueue } = await registration;
   await currentQueue;
   try {

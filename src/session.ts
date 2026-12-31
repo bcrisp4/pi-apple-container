@@ -53,9 +53,11 @@ export function createSandboxSession(pi: ExtensionAPI) {
     const cpusText = flag(pi, "sandbox-cpus", String(DEFAULT_CONFIG.cpus));
     if (!/^[1-9]\d*$/.test(cpusText)) throw new Error("--sandbox-cpus must be a positive integer");
     const memory = flag(pi, "sandbox-memory", DEFAULT_CONFIG.memory);
-    if (!memory || /\s/.test(memory) || memory.startsWith("-")) throw new Error("--sandbox-memory must be a non-empty size");
+    if (!memory || /\s/.test(memory) || memory.startsWith("-"))
+      throw new Error("--sandbox-memory must be a non-empty size");
     const image = flag(pi, "sandbox-image", DEFAULT_CONFIG.image);
-    if (!image || /\s/.test(image) || image.startsWith("-")) throw new Error("--sandbox-image must be a non-empty image reference");
+    if (!image || /\s/.test(image) || image.startsWith("-"))
+      throw new Error("--sandbox-image must be a non-empty image reference");
     config = {
       image,
       cpus: Number(cpusText),
@@ -70,9 +72,8 @@ export function createSandboxSession(pi: ExtensionAPI) {
     const name = sandbox?.name ?? "starting";
     const extraCount = mounts?.extras.length ?? 0;
     const extraText = extraCount === 0 ? "" : `, ${extraCount} extra mount${extraCount === 1 ? "" : "s"}`;
-    const text = state === "RUNNING"
-      ? `Sandbox: ${name} (/workspace${extraText})`
-      : `Sandbox: ${state.toLowerCase()} (${name})`;
+    const text =
+      state === "RUNNING" ? `Sandbox: ${name} (/workspace${extraText})` : `Sandbox: ${state.toLowerCase()} (${name})`;
     currentContext.ui.setStatus("sandbox", currentContext.ui.theme.fg(state === "RUNNING" ? "accent" : "muted", text));
   }
 
@@ -106,19 +107,24 @@ export function createSandboxSession(pi: ExtensionAPI) {
           sandbox.endStep();
         }
       };
-      const guestOperations = createGuestOperations(sandbox, () => {
-        if (!table) throw new Error("Sandbox mounts are not initialized");
-        return table;
-      }, {
-        createId: randomUUID,
-        inStep,
-        // The probe runs only against an already-running container so a stale mount list never starts one.
-        probeShell: (args) => {
-          const state = sandbox.getState();
-          if (state !== "RUNNING") return Promise.reject(new Error(`Sandbox is ${state}; tool execution is unavailable`));
-          return sandbox.exec(args);
+      const guestOperations = createGuestOperations(
+        sandbox,
+        () => {
+          if (!table) throw new Error("Sandbox mounts are not initialized");
+          return table;
         },
-      });
+        {
+          createId: randomUUID,
+          inStep,
+          // The probe runs only against an already-running container so a stale mount list never starts one.
+          probeShell: (args) => {
+            const state = sandbox.getState();
+            if (state !== "RUNNING")
+              return Promise.reject(new Error(`Sandbox is ${state}; tool execution is unavailable`));
+            return sandbox.exec(args);
+          },
+        },
+      );
       stepRunner = inStep;
       manager = sandbox;
       table = mounts;
@@ -188,7 +194,7 @@ export function createSandboxSession(pi: ExtensionAPI) {
 
   async function describeStatus(): Promise<string> {
     const { sandbox, mounts } = active();
-    const state = await sandbox.inspectState() ?? "unknown (inspection unavailable)";
+    const state = (await sandbox.inspectState()) ?? "unknown (inspection unavailable)";
     const stopping = sandbox.getState() === "STOPPING";
     const lines = [
       `Container: ${sandbox.name}`,
@@ -204,7 +210,11 @@ export function createSandboxSession(pi: ExtensionAPI) {
   }
 
   // Commit a recreated sandbox and its mount table together, then refresh the UI (CON-04).
-  async function recreateWith(context: ExtensionContext, nextSpecs: readonly MountSpec[], nextTable: MountTable): Promise<void> {
+  async function recreateWith(
+    context: ExtensionContext,
+    nextSpecs: readonly MountSpec[],
+    nextTable: MountTable,
+  ): Promise<void> {
     const { sandbox } = active();
     // A streaming turn holds a prompt with the old mount mapping; a reused guest path could redirect it.
     if (!context.isIdle()) {
@@ -218,7 +228,13 @@ export function createSandboxSession(pi: ExtensionAPI) {
   }
 
   return {
-    start, shutdown, initialize, ensureRunning, active, describeStatus, recreateWith,
+    start,
+    shutdown,
+    initialize,
+    ensureRunning,
+    active,
+    describeStatus,
+    recreateWith,
     setContext(context: ExtensionContext) {
       currentContext = context;
     },

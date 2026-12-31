@@ -5,7 +5,9 @@ import { createMountTable, type CanonicalHostDir } from "../src/mounts.ts";
 
 const table = createMountTable("/work" as CanonicalHostDir, []);
 
-function fakeExecutor(handler: (argv: readonly string[], options?: ExecOptions) => ContainerResult | Promise<ContainerResult>) {
+function fakeExecutor(
+  handler: (argv: readonly string[], options?: ExecOptions) => ContainerResult | Promise<ContainerResult>,
+) {
   const calls: Array<{ argv: string[]; input?: Uint8Array }> = [];
   const executor: GuestExecutor = {
     exec: async (argv, options) => {
