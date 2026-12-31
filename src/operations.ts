@@ -201,7 +201,7 @@ function createBashOperations(
           completed = true;
           return { exitCode: result.exitCode };
         } catch (error) {
-          if (signal?.aborted) throw new Error("aborted");
+          if (signal?.aborted) throw new Error("aborted", { cause: error });
           throw error;
         } finally {
           // Cancellation cleanup is already in flight. Do not start a replacement just to clean up.

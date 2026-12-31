@@ -15,11 +15,13 @@ interface ChatRequest {
 
 async function startProvider(agentDir: string, onTestFinished: TestContext["onTestFinished"]) {
   const requests: ChatRequest[] = [];
-  const provider = createServer(async (request, response) => {
-    requests.push(await json(request) as ChatRequest);
-    const chunk = { choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] };
-    response.writeHead(200, { "Content-Type": "text/event-stream" });
-    response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+  const provider = createServer((request, response) => {
+    json(request).then((body) => {
+      requests.push(body as ChatRequest);
+      const chunk = { choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] };
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+    }).catch((error) => response.destroy(error));
   });
   provider.listen(0, "127.0.0.1");
   await once(provider, "listening");

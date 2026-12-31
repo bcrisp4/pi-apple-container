@@ -77,11 +77,6 @@ function isInsideHost(root: string, candidate: string): boolean {
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
-function isInsideGuest(root: string, candidate: string): boolean {
-  const relative = path.posix.relative(root, candidate);
-  return relative === "" || (relative !== ".." && !relative.startsWith("../") && !path.posix.isAbsolute(relative));
-}
-
 function segmentCount(value: string, separator: string): number {
   return value.split(separator).filter(Boolean).length;
 }
@@ -90,12 +85,6 @@ function deepestHostMount(hostPath: string, mounts: readonly Mount[]): Mount | u
   return mounts
     .filter((mount) => isInsideHost(mount.hostPath, hostPath))
     .sort((left, right) => segmentCount(right.hostPath, path.sep) - segmentCount(left.hostPath, path.sep))[0];
-}
-
-function deepestGuestMount(guestPathValue: string, mounts: readonly Mount[]): Mount | undefined {
-  return mounts
-    .filter((mount) => isInsideGuest(mount.guestPath, guestPathValue))
-    .sort((left, right) => segmentCount(right.guestPath, "/") - segmentCount(left.guestPath, "/"))[0];
 }
 
 function joinGuestMount(mount: Mount, hostPath: string): GuestPath {
@@ -132,10 +121,7 @@ export function toGuestPath(inputPath: string, mounts: readonly Mount[]): GuestP
   const hostMount = deepestHostMount(hostAbsolute, mounts);
   if (hostMount) return joinGuestMount(hostMount, hostAbsolute);
 
-  const guestAbsolute = normalizeGuestAbsolute(input);
-  const guestMount = deepestGuestMount(guestAbsolute, mounts);
-  if (guestMount) return guestPath(guestAbsolute);
-  return guestPath(guestAbsolute);
+  return guestPath(normalizeGuestAbsolute(input));
 }
 
 /** Build the validated mount table, including deterministic basename collision handling. */
