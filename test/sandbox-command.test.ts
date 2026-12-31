@@ -126,6 +126,29 @@ describe("/sandbox status", () => {
     expect(harness.notifications.at(-1)?.message).toContain("State: unknown");
   });
 
+  it("reports blocked tools and unconfirmed mounts when a failed replacement survives cleanup", async () => {
+    let starts = 0;
+    io.run.mockImplementation(async ([command]: readonly string[]) => {
+      if (command === "run" && ++starts === 2) return { ...ok(), exitCode: 1 };
+      if (command === "rm" && starts === 2) return { ...ok(), exitCode: 1 };
+      if (command === "inspect") return { ...ok(), stdout: Buffer.from('[{"status":{"state":"running"}}]') };
+      return ok();
+    });
+    const harness = createHarness();
+    await harness.handlers.get("session_start")!({}, harness.context);
+    await runCommand(harness, `mount ${vendorDir}`);
+    const shell = harness.handlers.get("user_bash")!({}, harness.context).operations;
+    await expect(shell.exec("true", workspaceDir, { onData: () => {} })).rejects.toThrow(/cleanup/i);
+
+    await runCommand(harness, "status");
+    const report = harness.notifications.at(-1)?.message ?? "";
+    expect(report).toContain("State: stopping (tools blocked)");
+    expect(report).not.toContain("State: running");
+    expect(report).toContain("Committed mounts (unconfirmed for this VM)");
+    expect(report).toContain(`${workspaceDir} -> /workspace (rw)`);
+    expect(report).not.toContain(vendorDir);
+  });
+
   it("prints usage for unknown and missing subcommands", async () => {
     const harness = createHarness();
     await runCommand(harness, "");

@@ -291,13 +291,14 @@ export default function (pi: ExtensionAPI) {
   async function describeStatus(): Promise<string> {
     const { sandbox, mounts } = assertSessionReady();
     const state = await sandbox.inspectState() ?? "unknown (inspection unavailable)";
+    const stopping = sandbox.getState() === "STOPPING";
     const lines = [
       `Container: ${sandbox.name}`,
-      `State: ${state}`,
+      stopping ? `State: stopping (tools blocked)\nVM inspection: ${state}` : `State: ${state}`,
       `Image: ${config.image}`,
       `CPUs: ${config.cpus}`,
       `Memory: ${config.memory}`,
-      "Mounts:",
+      stopping ? "Committed mounts (unconfirmed for this VM):" : "Mounts:",
       `  ${mounts.workspace.hostPath} -> ${mounts.workspace.guestPath} (rw)`,
       ...mounts.extras.map((mount) => `  ${mount.hostPath} -> ${mount.guestPath} (${mount.mode})`),
     ];
